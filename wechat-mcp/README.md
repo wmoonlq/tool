@@ -123,11 +123,16 @@ wx --json status                            # 所有命令都支持 --json
 
 发送类操作固定流程：
 
-1. `_show()` 恢复微信窗口
-2. 切到目标会话（会话列表点击 / `Ctrl+F` 搜索）
+1. `_show()` 恢复微信窗口；关掉可能残留的「搜聊天记录」窗口（`FTSMsgSearchWnd`）
+2. 切到**聊天页**，用左上角「搜索」框按**全名精确匹配**定位会话；
+   搜不到再退回会话列表点击
 3. **校验 `CurrentChat()` 与目标完全一致**，不一致直接报错
 4. 粘贴并发送
 5. **回读最后一条消息**确认内容，不一致报错
+6. 清空搜索框，恢复会话列表
+
+> 注意：微信 3.9.12 里 `Ctrl+F` 打开的是「搜聊天记录」独立窗口，会盖住会话列表，
+> 因此本项目不使用 `Ctrl+F`，只操作左上角的会话搜索框。
 
 另外：进程内 `RLock` + 跨进程文件锁（`%TEMP%\wechat-mcp\wechat.lock`），
 CLI 和 MCP 同时调用也不会互相抢 UI。
@@ -171,8 +176,12 @@ CLI 和 MCP 同时调用也不会互相抢 UI。
 git clone https://github.com/wmoonlq/tool.git
 cd tool/wechat-mcp
 powershell -ExecutionPolicy Bypass -File .\scripts\dev-setup.ps1
+.\.venv\Scripts\python.exe -m pytest tests -q          # 单测，不需要微信
 .\.venv\Scripts\python.exe .\scripts\smoke_mcp.py --python .\.venv\Scripts\python.exe --send
 ```
+
+单测覆盖：会话定位（搜索优先 / 列表兜底 / 找不到）、发送回读校验、图片路径校验、CLI 参数解析。
+不需要微信客户端，CI 每次构建前都会跑。
 
 `vendor/wxauto` 是上游源码的副本（wxauto 已不在 PyPI 上），安装时以本地包方式装入。
 
