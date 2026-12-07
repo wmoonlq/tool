@@ -5,6 +5,7 @@
 | 工具 | 说明 | 入口 |
 |---|---|---|
 | [wechat-mcp](wechat-mcp/) | 把本机 PC 微信 3.9.x 变成 CLI + MCP 工具（发消息/图片/截屏/文件） | `wechat-mcp/install.ps1` |
+| [proc-mcp](proc-mcp/) | 检测本机进程 / 窗口 / 端口占用（只读），支持 CLI 和 MCP | `proc-mcp/install.ps1` |
 
 ## 约定
 

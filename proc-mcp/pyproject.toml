@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "proc-mcp"
+version = "0.1.0"
+description = "把本机进程/窗口/端口检测做成 CLI 和 MCP 工具（Windows）"
+readme = "README.md"
+requires-python = ">=3.10,<3.14"
+license = { text = "MIT" }
+dependencies = [
+  "mcp>=2.0,<3",
+  "psutil>=5.9",
+]
+
+[project.scripts]
+proc = "proc_mcp.cli:main"
+proc-mcp = "proc_mcp.server:main"
+
+[tool.setuptools]
+packages = ["proc_mcp"]
