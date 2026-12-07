@@ -24,7 +24,18 @@ if (Test-Path $ZipUrl) {
 }
 
 Write-Host "install to: $InstallDir"
+function Get-BusyProcesses([string]$dir) {
+    Get-Process -ErrorAction SilentlyContinue | Where-Object {
+        try { $_.Path -and $_.Path.StartsWith($dir, "OrdinalIgnoreCase") } catch { $false }
+    }
+}
+
 if (Test-Path $InstallDir) {
+    $busy = Get-BusyProcesses $InstallDir
+    if ($busy) {
+        $names = ($busy | Select-Object -ExpandProperty ProcessName -Unique) -join ", "
+        throw "目录正在被占用（$names）。请先完全退出 opencode，再重新运行 install.ps1。"
+    }
     Remove-Item $InstallDir -Recurse -Force
 }
 New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null

@@ -27,10 +27,14 @@
 
 ## 安装（目标机只有 opencode）
 
+**最省事：双击 `setup.cmd`**。它会下载绿色包、解压到 `%LOCALAPPDATA%\wechat-mcp`、并把 MCP 注册进 opencode 配置（先备份）。装完重启 opencode 即可。
+
+命令行等价写法：
+
 ```powershell
 git clone https://github.com/wmoonlq/tool.git
 cd tool/wechat-mcp
-powershell -ExecutionPolicy Bypass -File .\install.ps1
+powershell -ExecutionPolicy Bypass -File .\install.ps1 -Register
 ```
 
 `install.ps1` 会：
@@ -38,13 +42,10 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
 1. 下载 Release 里的 `wechat-mcp-win64.zip`
 2. 解压到 `%LOCALAPPDATA%\wechat-mcp`（可写目录，comtypes 需要写缓存）
 3. 自检微信连接
-4. 打印 opencode 配置片段
+4. 直接改配置（`-Register`）或打印配置片段
 
-想让它直接改配置，加 `-Register`（会先备份 opencode.json；若配置里带注释则只打印不修改）：
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\install.ps1 -Register
-```
+> **升级时**：先完全退出 opencode，否则 `runtime\python.exe` 被占用，脚本会提示后退出。
+> 不加 `-Register` 时只打印配置片段，不动配置文件。
 
 > GitHub 直连不通时，可指定镜像下载：
 > `-ZipUrl https://gh-proxy.com/https://github.com/wmoonlq/tool/releases/download/wechat-mcp-latest/wechat-mcp-win64.zip`
