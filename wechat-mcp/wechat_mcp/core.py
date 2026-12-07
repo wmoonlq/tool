@@ -135,12 +135,36 @@ def _wait_chat(wx, who: str, timeout: float = 5.0) -> bool:
 # ---------------------------------------------------------------- 会话操作
 
 
+def _close_search_window() -> None:
+    """关掉 3.9.12 的「搜聊天记录」独立窗口（FTSMsgSearchWnd），否则会话列表被覆盖。"""
+    hwnd = win32gui.FindWindow("FTSMsgSearchWnd", None)
+    if not hwnd:
+        return
+    try:
+        import win32con
+
+        win32gui.PostMessage(hwnd, win32con.WM_CLOSE, 0, 0)
+        time.sleep(0.6)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _clear_search(wx) -> None:
+    try:
+        wx.B_Search.SendKeys("{Ctrl}a", waitTime=0.1)
+        wx.B_Search.SendKeys("{Delete}", waitTime=0.1)
+        wx.UiaAPI.SendKeys("{Esc}")
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def _open_chat(wx, who: str) -> str:
     who = (who or "").strip()
     if not who:
         raise WechatError("联系人/群名不能为空")
 
     wx._show()  # noqa: SLF001 - 恢复并置前窗口
+    _close_search_window()
 
     if _current_chat(wx) == who:
         return who
@@ -154,19 +178,19 @@ def _open_chat(wx, who: str) -> str:
         if _wait_chat(wx, who, 3):
             return who
 
-    wx.UiaAPI.SendKeys("{Ctrl}f", waitTime=0.8)
+    # 3.9.12 的 Ctrl+F 会打开「搜聊天记录」独立窗口，必须直接点会话搜索框
+    wx.B_Search.Click(simulateMove=False)
     wx.B_Search.SendKeys("{Ctrl}a", waitTime=0.1)
-    wx.B_Search.SendKeys(who, waitTime=1.4)
+    wx.B_Search.SendKeys(who, waitTime=1.2)
+    time.sleep(0.6)
     item = wx.SessionBox.ListItemControl(Name=who)
     if item.Exists(3):
         item.Click(simulateMove=False)
         if _wait_chat(wx, who, 6):
+            _clear_search(wx)
             return who
 
-    try:
-        wx.UiaAPI.SendKeys("{Esc}")
-    except Exception:  # noqa: BLE001
-        pass
+    _clear_search(wx)
     raise WechatError(
         f"未找到会话「{who}」。请确认备注名/群名完全一致，"
         "或先在微信里手动打开一次该聊天。"
