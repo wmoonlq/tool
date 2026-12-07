@@ -158,6 +158,22 @@ def _clear_search(wx) -> None:
         pass
 
 
+def _search_open(wx, who: str) -> bool:
+    """用左上角「搜索」框定位并打开会话（主路径）。"""
+    try:
+        wx.B_Search.Click(simulateMove=False)
+        wx.B_Search.SendKeys("{Ctrl}a", waitTime=0.1)
+        wx.B_Search.SendKeys(who, waitTime=1.2)
+        time.sleep(0.6)
+        item = wx.SessionBox.ListItemControl(Name=who)
+        if not item.Exists(3):
+            return False
+        item.Click(simulateMove=False)
+        return _wait_chat(wx, who, 6)
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def _open_chat(wx, who: str) -> str:
     who = (who or "").strip()
     if not who:
@@ -165,10 +181,21 @@ def _open_chat(wx, who: str) -> str:
 
     wx._show()  # noqa: SLF001 - 恢复并置前窗口
     _close_search_window()
+    try:
+        wx.SwitchToChat()  # 确保停在聊天页，否则左上角搜索框不是会话搜索
+    except Exception:  # noqa: BLE001
+        pass
 
     if _current_chat(wx) == who:
         return who
 
+    # 主路径：左上角搜索框（明确指定收件人时优先搜索，避免同名/列表顺序问题）
+    if _search_open(wx, who):
+        _clear_search(wx)
+        return who
+    _clear_search(wx)
+
+    # 兜底：会话列表里已存在时直接点击
     try:
         sessions = wx.GetSessionList(True)
     except Exception:  # noqa: BLE001
@@ -178,19 +205,6 @@ def _open_chat(wx, who: str) -> str:
         if _wait_chat(wx, who, 3):
             return who
 
-    # 3.9.12 的 Ctrl+F 会打开「搜聊天记录」独立窗口，必须直接点会话搜索框
-    wx.B_Search.Click(simulateMove=False)
-    wx.B_Search.SendKeys("{Ctrl}a", waitTime=0.1)
-    wx.B_Search.SendKeys(who, waitTime=1.2)
-    time.sleep(0.6)
-    item = wx.SessionBox.ListItemControl(Name=who)
-    if item.Exists(3):
-        item.Click(simulateMove=False)
-        if _wait_chat(wx, who, 6):
-            _clear_search(wx)
-            return who
-
-    _clear_search(wx)
     raise WechatError(
         f"未找到会话「{who}」。请确认备注名/群名完全一致，"
         "或先在微信里手动打开一次该聊天。"
