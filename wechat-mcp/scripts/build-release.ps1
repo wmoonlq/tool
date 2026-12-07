@@ -59,6 +59,17 @@ if ($pipExit -ne 0) { Get-Content $pipLog; throw "pip install failed" }
 # wxauto is not on PyPI anymore: ship the vendored source as-is.
 Copy-Item (Join-Path $root "vendor\wxauto\wxauto") (Join-Path $site "wxauto") -Recurse -Force
 
+# 裁剪：这些包在 stdio 路径上完全没被 import（已用 import/端到端验证过）
+$trim = @(
+    "win32com", "win32comext", "pythonwin", "bin",
+    "jsonschema", "jsonschema_specifications", "referencing",
+    "uvicorn", "PyJWT", "jwt", "python_multipart"
+)
+foreach ($name in $trim) {
+    Get-ChildItem $site -Filter "$name*" -ErrorAction SilentlyContinue |
+        Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+}
+
 Write-Host "[4/6] staging app + runtime path"
 $app = Join-Path $stage "app"
 New-Item -ItemType Directory -Force -Path $app | Out-Null
