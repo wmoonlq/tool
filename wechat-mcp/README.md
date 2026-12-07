@@ -204,3 +204,8 @@ git push origin main
 
 本项目 MIT。内置的 `vendor/wxauto` 为 Apache-2.0，详见 [NOTICE](NOTICE) 与
 `vendor/wxauto/LICENSE`。
+
+## 其他 agent
+
+Claude Desktop、Cursor、Cline、Codex CLI 以及纯 Shell agent 的接入方式见
+[docs/integrations.md](docs/integrations.md)。
