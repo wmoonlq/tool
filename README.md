@@ -6,6 +6,28 @@
 |---|---|---|
 | [wechat-mcp](wechat-mcp/) | 把本机 PC 微信 3.9.x 变成 CLI + MCP 工具（发消息/图片/截屏/文件） | `wechat-mcp/install.ps1` |
 | [proc-mcp](proc-mcp/) | 检测本机进程 / 窗口 / 端口占用（只读），支持 CLI 和 MCP | `proc-mcp/install.ps1` |
+| [runtime](runtime/) | **共享运行时**：一个 Python 跑所有工具 | `runtime/install.ps1` |
+
+## 共享运行时（推荐）
+
+每个工具都带一份 Python 太浪费。`runtime/` 打一个公共运行时：
+
+```
+%LOCALAPPDATA%\agent-runtime\
+  python\        # embeddable Python + mcp/psutil/pillow/pywin32/comtypes/wxauto
+  tools\
+    wechat-mcp\wechat_mcp\
+    proc-mcp\proc_mcp\
+```
+
+装一次运行时，所有工具的 MCP 都指向同一个 `python.exe`：
+
+```powershell
+cd runtime
+powershell -ExecutionPolicy Bypass -File .\install.ps1 -Register
+```
+
+单工具绿色包仍然保留，适合只用一个工具、或需要完全隔离的场景。
 
 ## 约定
 

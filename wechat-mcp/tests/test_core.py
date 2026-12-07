@@ -174,6 +174,21 @@ def test_resolve_image_bad_ext(tmp_path):
 # ---------------------------------------------------------------- CLI 解析
 
 
+def test_status_reports_error(monkeypatch):
+    def boom():
+        raise core.WechatError("no wechat")
+
+    monkeypatch.setattr(core, "_get_wx", boom)
+    data = core.status()
+    assert data["ok"] is False
+    assert "no wechat" in data["error"]
+
+
+def test_cli_status_format_error():
+    text = cli._fmt_status({"ok": False, "error": "boom"})
+    assert "False" in text and "boom" in text
+
+
 def test_cli_parse_send():
     args = cli.build_parser().parse_args(["send", "--to", "张三", "--text", "hi"])
     assert args.cmd == "send"

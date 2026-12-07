@@ -1,0 +1,48 @@
+name: runtime release
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "runtime/**"
+      - "wechat-mcp/wechat_mcp/**"
+      - "proc-mcp/proc_mcp/**"
+      - "wechat-mcp/vendor/**"
+      - ".github/workflows/runtime-release.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Build shared runtime
+        shell: pwsh
+        run: ./runtime/bootstrap.ps1
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-runtime-win64
+          path: runtime/dist/agent-runtime-win64.zip
+
+      - name: Publish to fixed tag
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: runtime-latest
+          name: agent-runtime (latest)
+          files: runtime/dist/agent-runtime-win64.zip
+          overwrite_files: true
+          make_latest: false
+          body: |
+            共享运行时：一个 embeddable Python + 公共依赖，wechat-mcp / proc-mcp 共用。
+
+            安装：`powershell -ExecutionPolicy Bypass -File .\install.ps1 -Register`

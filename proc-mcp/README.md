@@ -2,9 +2,10 @@
 
 把本机**进程 / 窗口 / 端口**检测做成 CLI 和 MCP 工具，只读，不杀进程。
 
-- CLI：`proc list`、`proc check WeChat`、`proc port 8080`、`proc summary`
-- MCP：4 个工具，任何支持 stdio MCP 的客户端都能接
+- CLI：`proc apps`、`proc list`、`proc check WeChat`、`proc port 8080`、`proc summary`
+- MCP：5 个工具，任何支持 stdio MCP 的客户端都能接
 - 目标机**不需要 Python**：绿色包自带运行时，双击 `setup.cmd` 即可
+- 体积：zip **27.1 MB** / 解压 **62.7 MB**（自带 Python 运行时 + mcp + psutil）
 
 ---
 
@@ -61,8 +62,9 @@ proc summary --top 8
 }
 ```
 
-opencode 用 `"mcp": { "proc": { "type": "local", ... } }`，Codex 用 TOML，其余见
-[wechat-mcp/docs/integrations.md](../wechat-mcp/docs/integrations.md) 的同名章节。
+opencode 用 `"mcp": { "proc": { "type": "local", ... } }`，Codex 用 TOML，其余客户端见
+[docs/integrations.md](docs/integrations.md)；给 agent 的说明模板在
+[skills/proc/SKILL.md](skills/proc/SKILL.md)。
 
 ---
 

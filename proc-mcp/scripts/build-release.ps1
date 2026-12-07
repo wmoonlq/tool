@@ -63,6 +63,12 @@ foreach ($n in $trim) {
         Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
 }
 
+# pywin32 只保留 mcp 需要的 win32/pywintypes，win32com 等整包不要
+foreach ($n in @("win32com", "win32comext", "pythonwin", "bin")) {
+    $p = Join-Path $site $n
+    if (Test-Path $p) { Remove-Item $p -Recurse -Force }
+}
+
 Write-Host "[4/6] staging app"
 $app = Join-Path $stage "app"
 New-Item -ItemType Directory -Force -Path $app | Out-Null

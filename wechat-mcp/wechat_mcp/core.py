@@ -257,19 +257,22 @@ def _confirm_image(wx, timeout: float = 8.0) -> tuple[bool, str]:
 
 
 def status() -> dict[str, Any]:
-    with operation():
-        wx = _get_wx()
-        with _quiet():
-            hwnd = _hwnd()
-            sessions = list(wx.GetSessionList().keys())
-            return {
-                "ok": True,
-                "window_visible": bool(hwnd and win32gui.IsWindowVisible(hwnd)),
-                "window_minimized": bool(hwnd and win32gui.IsIconic(hwnd)),
-                "current_chat": _current_chat(wx),
-                "session_count": len(sessions),
-                "sessions": sessions[:20],
-            }
+    try:
+        with operation():
+            wx = _get_wx()
+            with _quiet():
+                hwnd = _hwnd()
+                sessions = list(wx.GetSessionList().keys())
+                return {
+                    "ok": True,
+                    "window_visible": bool(hwnd and win32gui.IsWindowVisible(hwnd)),
+                    "window_minimized": bool(hwnd and win32gui.IsIconic(hwnd)),
+                    "current_chat": _current_chat(wx),
+                    "session_count": len(sessions),
+                    "sessions": sessions[:20],
+                }
+    except WechatError as exc:
+        return {"ok": False, "error": str(exc)}
 
 
 def sessions(limit: int = 30) -> list[dict[str, Any]]:
