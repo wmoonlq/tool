@@ -1,0 +1,13 @@
+wechat-mcp
+==========
+
+This product includes software developed by Cluic and contributors:
+wxauto (https://github.com/cluic/wxauto), licensed under the Apache License 2.0.
+
+- Vendored copy: vendor/wxauto/, taken from the "main" branch (wxauto 3.9.11.17.1)
+- Changes: none (only the docs/ directory was removed)
+- License text: vendor/wxauto/LICENSE
+
+wxauto is used exclusively for Windows UI Automation against a locally logged-in
+WeChat desktop client. This project does not include, and does not implement,
+protocol reverse engineering, DLL injection, memory patching, or login bypass.

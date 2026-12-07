@@ -1,0 +1,17 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "wechat": {
+      "type": "local",
+      "enabled": true,
+      "command": [
+        "C:/Users/YOU/AppData/Local/wechat-mcp/runtime/python.exe",
+        "-m",
+        "wechat_mcp.server"
+      ],
+      "environment": {
+        "PYTHONIOENCODING": "utf-8"
+      }
+    }
+  }
+}

@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "wechat-mcp"
+version = "0.1.0"
+description = "把本机 PC 微信（3.9.x）变成 CLI 和 MCP 工具（Windows）"
+readme = "README.md"
+requires-python = ">=3.10,<3.14"
+license = { text = "MIT" }
+dependencies = [
+  "mcp>=2.0,<3",
+  "pywin32>=306",
+  "pyperclip>=1.8",
+  "pillow>=10",
+  "psutil>=5.9",
+  "colorama>=0.4",
+  "comtypes>=1.4",
+  "tenacity>=8",
+]
+
+[project.scripts]
+wx = "wechat_mcp.cli:main"
+wechat-mcp = "wechat_mcp.server:main"
+
+[tool.setuptools]
+packages = ["wechat_mcp"]
