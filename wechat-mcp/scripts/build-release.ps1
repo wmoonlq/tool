@@ -93,9 +93,18 @@ Copy-Item (Join-Path $root "NOTICE") $stage -Force
 Copy-Item (Join-Path $root "examples\opencode.json") $stage -Force
 
 Write-Host "[6/6] self-test + packaging"
+# 只验证运行时与依赖可导入；CI 上没有微信，不能做连接测试
 $log = Join-Path $env:TEMP "wechat-mcp-selftest.log"
-& (Join-Path $rt "python.exe") -m wechat_mcp.cli --json status *> $log
-if ($LASTEXITCODE -ne 0) {
+$oldEap = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
+try {
+    $code = 'import wechat_mcp, wechat_mcp.cli, wechat_mcp.server, wxauto, mcp, PIL, win32gui, comtypes'
+    & (Join-Path $rt "python.exe") -c $code 2>&1 | Out-String | Set-Content $log -Encoding UTF8
+    $selfExit = $LASTEXITCODE
+} finally {
+    $ErrorActionPreference = $oldEap
+}
+if ($selfExit -ne 0) {
     Get-Content $log
     throw "self-test failed"
 }
