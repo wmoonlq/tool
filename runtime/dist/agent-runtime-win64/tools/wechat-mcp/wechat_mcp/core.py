@@ -158,9 +158,74 @@ def _clear_search(wx) -> None:
         pass
 
 
+def _vision():
+    """懒加载 msg_mcp.vision（避免与渠道包循环导入）；未安装时返回 None。"""
+    try:
+        from msg_mcp import vision  # noqa: PLC0415
+
+        return vision
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _control_rect(control) -> tuple[int, int, int, int] | None:
+    try:
+        r = control.BoundingRectangle
+        return (r.left, r.top, r.right - r.left, r.bottom - r.top)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _save_sample_from_screen(name: str, rect) -> None:
+    """UIA 正常时顺手存一张样本，供以后 UIA 失效时兜底（只存一次）。"""
+    v = _vision()
+    if not v or not rect or rect[2] < 8 or rect[3] < 8:
+        return
+    try:
+        d = v.template_dir("wechat")
+        path = d / f"{name}.png"
+        if path.exists():
+            return
+        img, origin = v.capture("")
+        x, y = rect[0] - origin[0], rect[1] - origin[1]
+        crop = img.crop((x, y, x + rect[2], y + rect[3]))
+        crop.save(path, "PNG")
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _vision_click(name: str, window: str = "微信") -> bool:
+    v = _vision()
+    if not v:
+        return False
+    try:
+        r = v.find("wechat", name, window, 0.9)
+        if not r.get("found"):
+            return False
+        x, y = r["matches"][0]["screen_center"]
+        v.click_at(x, y)
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def _search_open(wx, who: str) -> bool:
     """用左上角「搜索」框定位并打开会话（主路径）。"""
     try:
+        if not wx.B_Search.Exists(0.5):
+            # UIA 找不到搜索框 -> 本地样本兜底（不联网、不调 LLM）
+            if not _vision_click("search_box"):
+                return False
+            wx.UiaAPI.SendKeys("{Ctrl}a", waitTime=0.1)
+            wx.UiaAPI.SendKeys(who, waitTime=1.2)
+            time.sleep(0.7)
+            item = wx.SessionBox.ListItemControl(Name=who)
+            if not item.Exists(3):
+                return False
+            item.Click(simulateMove=False)
+            return _wait_chat(wx, who, 6)
+
+        _save_sample_from_screen("search_box", _control_rect(wx.B_Search))
         wx.B_Search.Click(simulateMove=False)
         wx.B_Search.SendKeys("{Ctrl}a", waitTime=0.1)
         wx.B_Search.SendKeys(who, waitTime=1.2)

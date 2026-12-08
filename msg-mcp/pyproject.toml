@@ -13,6 +13,17 @@ dependencies = [
   "mcp>=2.0,<3",
   "pillow>=10",
   "pywin32>=306",
+  "pyperclip>=1.8",
+  "uiautomation>=2.0",
+]
+
+[project.optional-dependencies]
+ocr = [
+  "winrt-runtime",
+  "winrt-Windows.Foundation",
+  "winrt-Windows.Graphics.Imaging",
+  "winrt-Windows.Media.Ocr",
+  "winrt-Windows.Storage.Streams",
 ]
 
 [project.scripts]

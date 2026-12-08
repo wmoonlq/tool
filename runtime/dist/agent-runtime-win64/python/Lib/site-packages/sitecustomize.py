@@ -1,4 +1,4 @@
-"""共享运行时启动钩子：把 <root>\\tools\\* 加进 sys.path。
+r"""共享运行时启动钩子：把 <root>\tools\* 加进 sys.path。
 
 目录结构：
     agent-runtime\

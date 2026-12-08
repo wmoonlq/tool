@@ -6,3 +6,9 @@ pyperclip>=1.8
 colorama>=0.4
 comtypes>=1.4
 tenacity>=8
+uiautomation>=2.0
+winrt-runtime
+winrt-Windows.Foundation
+winrt-Windows.Graphics.Imaging
+winrt-Windows.Media.Ocr
+winrt-Windows.Storage.Streams
