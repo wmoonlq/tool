@@ -89,6 +89,7 @@ def get(name: str) -> Channel:
 
 
 def describe() -> list[dict[str, Any]]:
+    """渠道清单（含加载失败的条目）。"""
     out = []
     for name, ch in sorted(discover().items()):
         if isinstance(ch, Exception):
@@ -96,3 +97,15 @@ def describe() -> list[dict[str, Any]]:
         else:
             out.append({"name": ch.name, "description": ch.description, "loaded": True})
     return out
+
+
+def call(ch, method: str, *args, dry_run: bool = False, **kwargs):
+    """调用渠道方法；支持 dry_run 的渠道才传该参数。"""
+    import inspect
+
+    fn = getattr(ch, method)
+    if "dry_run" in inspect.signature(fn).parameters:
+        return fn(*args, dry_run=dry_run, **kwargs)
+    if dry_run:
+        raise ChannelError(f"渠道 {ch.name} 不支持 dry_run")
+    return fn(*args, **kwargs)

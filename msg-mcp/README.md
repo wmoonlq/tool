@@ -12,17 +12,18 @@ msg (MCP/CLI)
 
 ## 渠道
 
-| 渠道 | 适用 | 定位方式 |
-|---|---|---|
-| `wechat` | PC 微信 3.9.x | UIAutomation（wxauto） |
-| `wechat4` | Weixin 4.x（含 4.2+） | `Ctrl+F` + 本地 OCR 定位，无 UIA |
+| 渠道 | 适用 | 定位方式 | 状态 |
+|---|---|---|---|
+| `wechat` | PC 微信 3.9.x | UIAutomation（wxauto） | ✅ 稳定 |
+| `wechat4` | Weixin 4.x（含 4.2+） | `Ctrl+F` + 本地 OCR 定位，无 UIA | ⚠️ 实验性 |
 
 `wechat4` 的取舍：
 
-- 4.x 不暴露 UIA 控件树，所以走键盘 + OCR
+- 4.x 不暴露 UIA / MSAA 控件树，所以走键盘 + OCR
 - 会**抢占焦点**（必须把微信置前才能输入）
 - 暂不支持读消息、暂不支持 @
 - 校验失败会直接报错，不会盲发
+- **不建议作为日常通道**，详见 [docs/wechat4-findings.md](docs/wechat4-findings.md)
 
 ## 为什么不是每个软件一个 MCP
 

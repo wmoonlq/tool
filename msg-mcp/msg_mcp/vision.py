@@ -75,17 +75,26 @@ def _print_window(hwnd: int, width: int, height: int) -> Image.Image | None:
 
 
 def _find_window(title: str) -> int | None:
-    hits: list[tuple[int, str]] = []
+    hits: list[tuple[int, str, str]] = []
 
     def _enum(hwnd, _):
         if not win32gui.IsWindowVisible(hwnd):
             return
         text = win32gui.GetWindowText(hwnd)
         if text and title.lower() in text.lower():
-            hits.append((hwnd, text))
+            hits.append((hwnd, text, win32gui.GetClassName(hwnd)))
 
     win32gui.EnumWindows(_enum, None)
-    return hits[0][0] if hits else None
+    if not hits:
+        return None
+    # 优先精确同名，其次 Qt 窗口（避免匹配到标题里带“微信”的终端）
+    for hwnd, text, _cls in hits:
+        if text == title:
+            return hwnd
+    for hwnd, _text, cls in hits:
+        if cls.startswith("Qt"):
+            return hwnd
+    return hits[0][0]
 
 
 def capture(window: str = "", all_screens: bool = False) -> tuple[Image.Image, tuple[int, int]]:
@@ -244,3 +253,68 @@ def click_at(x: int, y: int) -> None:
     time.sleep(0.05)
     ctypes.windll.user32.mouse_event(0x0002, 0, 0, 0, 0)  # LEFTDOWN
     ctypes.windll.user32.mouse_event(0x0004, 0, 0, 0, 0)  # LEFTUP
+
+
+def window_pid(title: str) -> int:
+    import win32process
+
+    hwnd = _find_window(title)
+    if not hwnd:
+        return 0
+    try:
+        return win32process.GetWindowThreadProcessId(hwnd)[0]
+    except Exception:  # noqa: BLE001
+        return 0
+
+
+def activate_window(title: str) -> bool:
+    """把匹配标题的窗口置前（Alt 解锁 + SetForegroundWindow）。"""
+    import win32api
+    import win32con
+
+    hwnd = _find_window(title)
+    if not hwnd:
+        return False
+    if is_foreground(title):
+        return True
+    try:
+        win32gui.ShowWindow(hwnd, 9)
+        win32api.keybd_event(win32con.VK_MENU, 0, 0, 0)
+        win32api.keybd_event(win32con.VK_MENU, 0, win32con.KEYEVENTF_KEYUP, 0)
+        time.sleep(0.08)
+        win32gui.SetForegroundWindow(hwnd)
+    except Exception:  # noqa: BLE001
+        pass
+    time.sleep(0.5)
+    return is_foreground(title)
+
+
+def is_foreground(title: str) -> bool:
+    """前台窗口是否属于标题匹配的那个应用（含其渲染子进程）。"""
+    import psutil
+    import win32process
+
+    pid = window_pid(title)
+    if not pid:
+        return False
+    fg = win32gui.GetForegroundWindow()
+    if not fg:
+        return False
+    try:
+        fg_pid = win32process.GetWindowThreadProcessId(fg)[0]
+    except Exception:  # noqa: BLE001
+        return False
+    if fg_pid == pid:
+        return True
+    # 微信 4.x 是多进程，前台可能是它的渲染子进程
+    try:
+        proc = psutil.Process(fg_pid)
+        for _ in range(4):
+            proc = proc.parent()
+            if proc is None:
+                break
+            if proc.pid == pid:
+                return True
+    except Exception:  # noqa: BLE001
+        return False
+    return False
