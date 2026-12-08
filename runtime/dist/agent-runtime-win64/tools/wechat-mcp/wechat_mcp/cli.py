@@ -139,6 +139,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _fmt_status(d: dict) -> str:
+    if not d.get("ok"):
+        return "ok            : False\n" + (f"error         : {d.get('error')}" if d.get("error") else "")
     return "\n".join(
         [
             f"ok            : {d['ok']}",

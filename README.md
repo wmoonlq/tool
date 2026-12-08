@@ -6,6 +6,7 @@
 |---|---|---|
 | [wechat-mcp](wechat-mcp/) | 把本机 PC 微信 3.9.x 变成 CLI + MCP 工具（发消息/图片/截屏/文件） | `wechat-mcp/install.ps1` |
 | [proc-mcp](proc-mcp/) | 检测本机进程 / 窗口 / 端口占用（只读），支持 CLI 和 MCP | `proc-mcp/install.ps1` |
+| [msg-mcp](msg-mcp/) | **可热插拔的消息渠道**（微信内置，后续加 QQ/飞书/抖音），带本地模板匹配兜底 | `msg-mcp/` |
 | [runtime](runtime/) | **共享运行时**：一个 Python 跑所有工具 | `runtime/install.ps1` |
 
 ## 共享运行时（推荐）

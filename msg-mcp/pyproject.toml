@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "msg-mcp"
+version = "0.1.0"
+description = "可热插拔的消息渠道（微信等）CLI + MCP"
+readme = "README.md"
+requires-python = ">=3.10,<3.14"
+license = { text = "MIT" }
+dependencies = [
+  "mcp>=2.0,<3",
+  "pillow>=10",
+  "pywin32>=306",
+]
+
+[project.scripts]
+msg = "msg_mcp.cli:main"
+msg-mcp = "msg_mcp.server:main"
+
+[tool.setuptools]
+packages = ["msg_mcp", "msg_mcp.channels", "msg_mcp.channels.wechat"]
