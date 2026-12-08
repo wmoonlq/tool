@@ -21,8 +21,9 @@ def fast_sleep(monkeypatch):
 
 
 class FakeControl:
-    def __init__(self, wx):
+    def __init__(self, wx, exists=True):
         self.wx = wx
+        self.exists = exists
 
     def Click(self, **kwargs):
         return None
@@ -32,7 +33,7 @@ class FakeControl:
             self.wx.search_text = keys
 
     def Exists(self, timeout=0):
-        return False
+        return self.exists
 
 
 class FakeItem:
@@ -112,6 +113,42 @@ def test_open_chat_not_found_raises(no_search_window):
     wx = FakeWx(current="李四")
     with pytest.raises(core.WechatError, match="未找到会话"):
         core._open_chat(wx, "不存在的人")
+
+
+def test_search_open_vision_fallback(monkeypatch):
+    """UIA 找不到搜索框时，用样本匹配点击并继续。"""
+    class FakeVision:
+        def __init__(self):
+            self.clicks = []
+
+        def find(self, channel, name, window="", threshold=0.9):
+            return {"found": True, "matches": [{"screen_center": (10, 20)}]}
+
+        def click_at(self, x, y):
+            self.clicks.append((x, y))
+
+        def template_dir(self, channel):
+            raise RuntimeError("not used")
+
+    v = FakeVision()
+    monkeypatch.setattr(core, "_vision", lambda: v)
+    wx = FakeWx(current="李四", search_hits={"张三"})
+    wx.B_Search.exists = False
+
+    assert core._search_open(wx, "张三") is True
+    assert v.clicks == [(10, 20)]
+    assert wx.search_text == "张三"
+
+
+def test_search_open_vision_miss_returns_false(monkeypatch):
+    class FakeVision:
+        def find(self, *a, **kw):
+            return {"found": False, "matches": []}
+
+    monkeypatch.setattr(core, "_vision", lambda: FakeVision())
+    wx = FakeWx(current="李四", search_hits={"张三"})
+    wx.B_Search.exists = False
+    assert core._search_open(wx, "张三") is False
 
 
 def test_open_chat_empty_name_raises():
