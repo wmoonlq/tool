@@ -14,9 +14,24 @@ msg (MCP/CLI)
 
 | 渠道 | 适用 | 定位方式 | 状态 |
 |---|---|---|---|
+| `wechat_auto` | 自动判断 | 3.9 → `wechat`；4.x → 提示切换 | ✅ 推荐 |
 | `wechat` | PC 微信 3.9.x | UIAutomation（wxauto） | ✅ 稳定 |
 | `wechat4` | Weixin 4.x（含 4.2+） | `Ctrl+F` + 本地 OCR 定位，无 UIA | ⚠️ 实验性 |
 | `feishu` | 飞书 | 复用 `lark-cli`（bot 身份） | ✅ 可用 |
+
+**版本策略**（`wechat_auto` 自动执行，也可 `msg version` 查看）：
+
+| 运行版本 | 行为 |
+|---|---|
+| 只有 3.9 | 直接用 UIAutomation（稳定） |
+| 3.9 + 4.x 同时 | 优先 3.9 |
+| 只有 4.x | **拒绝自动化**，提示切换到 3.9 客户端 |
+| 都没运行 | 报错 |
+
+```powershell
+msg version                  # 查看当前版本与推荐渠道
+msg send --channel wechat_auto --to "文件传输助手" --text "hi"
+```
 
 飞书的申请路径、权限清单、chat_id 获取和报错对照见
 [docs/feishu-setup.md](docs/feishu-setup.md)。

@@ -40,6 +40,14 @@ def build_parser() -> argparse.ArgumentParser:
         )
     )
 
+    sub.add_parser("version", help="检测微信版本与推荐渠道").set_defaults(
+        func=lambda a: _out(
+            __import__("msg_mcp.wechat_version", fromlist=["detect"]).detect(),
+            a.json,
+            lambda d: f"{d['running']} → {d['recommended_channel']}\n{d['note']}",
+        )
+    )
+
     s = sub.add_parser("status", help="渠道状态")
     s.add_argument("--channel", required=True)
     s.set_defaults(

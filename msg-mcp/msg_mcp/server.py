@@ -40,6 +40,14 @@ def list_channels() -> str:
 
 
 @server.tool()
+def wechat_version() -> str:
+    """检测本机微信版本（3.9 / 4.x），返回推荐渠道和策略说明。"""
+    from .wechat_version import detect
+
+    return _dumps(detect())
+
+
+@server.tool()
 def reload_channels() -> str:
     """重新扫描渠道目录（热插拔：新增/更新渠道后调用一次）。"""
     registry.discover(force=True)
