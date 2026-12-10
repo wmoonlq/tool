@@ -12,8 +12,11 @@
 ```powershell
 see --pretty                # 人类可读：窗口 + 焦点 + 截图路径
 see                         # JSON：窗口、OCR 行（含坐标）、截图
-see --window "微信"          # 只看某个窗口
+see --window "微信"          # 只看某个窗口（被遮挡也能抓，用 PrintWindow）
 see --no-ocr --no-screenshot # 只要窗口列表（快）
+
+# 放大看细节：裁剪 + 放大，坐标自动映射回屏幕
+see --window "微信" --crop 200,40,130,100 --scale 6
 ```
 
 输出结构：

@@ -12,7 +12,7 @@ from typing import Any
 
 import win32gui
 import win32process
-from PIL import ImageGrab
+from PIL import Image, ImageGrab
 
 try:  # DPI 感知：否则坐标会被虚拟化
     ctypes.windll.shcore.SetProcessDpiAwareness(2)
@@ -130,19 +130,48 @@ def is_foreground(win: dict[str, Any]) -> bool:
 # ---------------------------------------------------------------- 抓屏
 
 
+def _print_window(hwnd: int, width: int, height: int):
+    """抓被遮挡窗口（PrintWindow），失败返回 None。"""
+    try:
+        import win32ui
+
+        hwnd_dc = win32gui.GetWindowDC(hwnd)
+        mfc = win32ui.CreateDCFromHandle(hwnd_dc)
+        dc = mfc.CreateCompatibleDC()
+        bmp = win32ui.CreateBitmap()
+        bmp.CreateCompatibleBitmap(mfc, width, height)
+        dc.SelectObject(bmp)
+        ok = ctypes.windll.user32.PrintWindow(hwnd, dc.GetSafeHdc(), 2)
+        info = bmp.GetInfo()
+        bits = bmp.GetBitmapBits(True)
+        img = Image.frombuffer("RGB", (info["bmWidth"], info["bmHeight"]), bits, "raw", "BGRX", 0, 1)
+        win32gui.DeleteObject(bmp.GetHandle())
+        dc.DeleteDC()
+        mfc.DeleteDC()
+        win32gui.ReleaseDC(hwnd, hwnd_dc)
+        if not ok or img.size == (0, 0):
+            return None
+        extrema = img.convert("L").getextrema()
+        return img if extrema[1] - extrema[0] > 10 else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def capture(window: str = "") -> tuple[Any, tuple[int, int]]:
     if window.strip():
         win = find_window(window.strip())
         if not win:
             raise DeskError(f"未找到标题包含「{window}」的窗口")
-        try:
-            win32gui.ShowWindow(win["hwnd"], 9)
-            win32gui.SetForegroundWindow(win["hwnd"])
-        except Exception:  # noqa: BLE001
-            pass
-        time.sleep(0.4)
         left, top, right, bottom = win["rect"]
-        img = ImageGrab.grab(bbox=(left, top, right, bottom), all_screens=True)
+        width, height = right - left, bottom - top
+        img = _print_window(win["hwnd"], width, height)
+        if img is None:
+            try:
+                win32gui.ShowWindow(win["hwnd"], 9)
+            except Exception:  # noqa: BLE001
+                pass
+            time.sleep(0.3)
+            img = ImageGrab.grab(bbox=(left, top, right, bottom), all_screens=True)
         return img, (left, top)
     return ImageGrab.grab(all_screens=True), (0, 0)
 
@@ -204,10 +233,25 @@ def ocr(img) -> list[dict[str, Any]]:
     return asyncio.run(_ocr_async(img))
 
 
-def snapshot(window: str = "", with_ocr: bool = True, screenshot_path: str = "") -> dict[str, Any]:
+def snapshot(
+    window: str = "",
+    with_ocr: bool = True,
+    screenshot_path: str = "",
+    crop: list[int] | None = None,
+    scale: int = 1,
+) -> dict[str, Any]:
     img, origin = capture(window)
+    ox, oy = origin
+    if crop:
+        left, top, width, height = crop
+        img = img.crop((left, top, left + width, top + height))
+        ox += left
+        oy += top
+    if scale and scale > 1:
+        img = img.resize((img.width * scale, img.height * scale), Image.LANCZOS)
+
     data: dict[str, Any] = {
-        "screen": {"size": list(img.size), "origin": list(origin)},
+        "screen": {"size": list(img.size), "origin": [ox, oy], "scale": scale},
         "focused": (foreground_window() or {}).get("title"),
         "windows": [
             {k: w[k] for k in ("title", "class", "rect", "pid", "process", "focused", "minimized")}
@@ -218,8 +262,8 @@ def snapshot(window: str = "", with_ocr: bool = True, screenshot_path: str = "")
     if with_ocr:
         lines = ocr(img)
         for line in lines:
-            line["screen_x"] = origin[0] + line["x"]
-            line["screen_y"] = origin[1] + line["y"]
+            line["screen_x"] = ox + line["x"] // scale
+            line["screen_y"] = oy + line["y"] // scale
         data["text"] = lines
     if screenshot_path:
         img.save(screenshot_path, "PNG")
