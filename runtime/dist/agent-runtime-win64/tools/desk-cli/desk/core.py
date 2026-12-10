@@ -1,0 +1,270 @@
+"""核心：窗口枚举、抓屏、OCR、焦点守卫、点击/输入。"""
+
+from __future__ import annotations
+
+import asyncio
+import ctypes
+import importlib
+import os
+import re
+import time
+from typing import Any
+
+import win32gui
+import win32process
+from PIL import ImageGrab
+
+try:  # DPI 感知：否则坐标会被虚拟化
+    ctypes.windll.shcore.SetProcessDpiAwareness(2)
+except Exception:  # noqa: BLE001
+    pass
+
+try:
+    from winrt.windows.graphics.imaging import BitmapDecoder
+    from winrt.windows.media.ocr import OcrEngine
+    from winrt.windows.storage.streams import DataWriter, InMemoryRandomAccessStream
+
+    HAS_OCR = True
+except Exception:  # noqa: BLE001
+    HAS_OCR = False
+
+_engine = None
+
+
+class DeskError(RuntimeError):
+    pass
+
+
+# ---------------------------------------------------------------- 窗口
+
+
+def _proc_name(pid: int) -> str:
+    try:
+        import psutil
+
+        return psutil.Process(pid).name()
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def windows(only_visible: bool = True) -> list[dict[str, Any]]:
+    fg = win32gui.GetForegroundWindow()
+    out: list[dict[str, Any]] = []
+
+    def _enum(hwnd, _):
+        if only_visible and not win32gui.IsWindowVisible(hwnd):
+            return
+        title = win32gui.GetWindowText(hwnd)
+        if not title.strip():
+            return
+        try:
+            pid = win32process.GetWindowThreadProcessId(hwnd)[0]
+        except Exception:  # noqa: BLE001
+            pid = 0
+        out.append(
+            {
+                "hwnd": hwnd,
+                "title": title,
+                "class": win32gui.GetClassName(hwnd),
+                "rect": list(win32gui.GetWindowRect(hwnd)),
+                "pid": pid,
+                "process": _proc_name(pid),
+                "focused": hwnd == fg,
+                "minimized": bool(win32gui.IsIconic(hwnd)),
+            }
+        )
+
+    win32gui.EnumWindows(_enum, None)
+    return out
+
+
+def find_window(title: str) -> dict[str, Any] | None:
+    cands = [w for w in windows() if title.lower() in w["title"].lower()]
+    if not cands:
+        return None
+    for w in cands:
+        if w["title"] == title:
+            return w
+    for w in cands:
+        if w["class"].startswith("Qt"):
+            return w
+    return cands[0]
+
+
+def foreground_window() -> dict[str, Any] | None:
+    hwnd = win32gui.GetForegroundWindow()
+    if not hwnd:
+        return None
+    for w in windows():
+        if w["hwnd"] == hwnd:
+            return w
+    return None
+
+
+def is_foreground(win: dict[str, Any]) -> bool:
+    fg = foreground_window()
+    return bool(fg) and fg["process"].lower() == win["process"].lower() and win["process"]
+
+
+# ---------------------------------------------------------------- 抓屏
+
+
+def capture(window: str = "") -> tuple[Any, tuple[int, int]]:
+    if window.strip():
+        win = find_window(window.strip())
+        if not win:
+            raise DeskError(f"未找到标题包含「{window}」的窗口")
+        try:
+            win32gui.ShowWindow(win["hwnd"], 9)
+            win32gui.SetForegroundWindow(win["hwnd"])
+        except Exception:  # noqa: BLE001
+            pass
+        time.sleep(0.4)
+        left, top, right, bottom = win["rect"]
+        img = ImageGrab.grab(bbox=(left, top, right, bottom), all_screens=True)
+        return img, (left, top)
+    return ImageGrab.grab(all_screens=True), (0, 0)
+
+
+# ---------------------------------------------------------------- OCR
+
+
+def norm(text: str) -> str:
+    return re.sub(r"\s+", "", text or "")
+
+
+async def _ocr_async(img) -> list[dict[str, Any]]:
+    global _engine
+
+    import io
+
+    buf = io.BytesIO()
+    img.save(buf, "PNG")
+    stream = InMemoryRandomAccessStream()
+    writer = DataWriter(stream.get_output_stream_at(0))
+    writer.write_bytes(buf.getvalue())
+    await writer.store_async()
+    await writer.flush_async()
+    stream.seek(0)
+
+    decoder = await BitmapDecoder.create_async(stream)
+    bitmap = await decoder.get_software_bitmap_async()
+    if _engine is None:
+        _engine = OcrEngine.try_create_from_user_profile_languages()
+    if _engine is None:
+        return []
+    result = await _engine.recognize_async(bitmap)
+
+    out: list[dict[str, Any]] = []
+    for line in result.lines:
+        rects = [w.bounding_rect for w in line.words]
+        if not rects:
+            continue
+        left = min(r.x for r in rects)
+        top = min(r.y for r in rects)
+        right = max(r.x + r.width for r in rects)
+        bottom = max(r.y + r.height for r in rects)
+        out.append(
+            {
+                "text": line.text,
+                "norm": norm(line.text),
+                "x": int(left),
+                "y": int(top),
+                "w": int(right - left),
+                "h": int(bottom - top),
+            }
+        )
+    return out
+
+
+def ocr(img) -> list[dict[str, Any]]:
+    if not HAS_OCR:
+        return []
+    return asyncio.run(_ocr_async(img))
+
+
+def snapshot(window: str = "", with_ocr: bool = True, screenshot_path: str = "") -> dict[str, Any]:
+    img, origin = capture(window)
+    data: dict[str, Any] = {
+        "screen": {"size": list(img.size), "origin": list(origin)},
+        "focused": (foreground_window() or {}).get("title"),
+        "windows": [
+            {k: w[k] for k in ("title", "class", "rect", "pid", "process", "focused", "minimized")}
+            for w in windows()
+        ],
+        "ocr_available": HAS_OCR,
+    }
+    if with_ocr:
+        lines = ocr(img)
+        for line in lines:
+            line["screen_x"] = origin[0] + line["x"]
+            line["screen_y"] = origin[1] + line["y"]
+        data["text"] = lines
+    if screenshot_path:
+        img.save(screenshot_path, "PNG")
+        data["screenshot"] = os.path.abspath(screenshot_path)
+    return data
+
+
+# ---------------------------------------------------------------- 文字匹配
+
+
+def _common(a: str, b: str) -> int:
+    n = 0
+    for x, y in zip(a, b):
+        if x != y:
+            break
+        n += 1
+    return n
+
+
+def find_text(lines: list[dict[str, Any]], query: str, limit: int = 5) -> list[dict[str, Any]]:
+    q = norm(query)
+    if not q:
+        return []
+    scored = []
+    for line in lines:
+        n = line["norm"]
+        if not n:
+            continue
+        if n == q:
+            score = 100
+        elif q in n:
+            score = 85
+        elif n in q:
+            score = 70
+        else:
+            score = int(_common(q, n) / max(1, len(q)) * 40)
+        if score >= 40:
+            scored.append({**line, "score": score})
+    scored.sort(key=lambda x: (-x["score"], x["y"], x["x"]))
+    return scored[:limit]
+
+
+# ---------------------------------------------------------------- 操作
+
+
+def click_at(x: int, y: int) -> None:
+    ctypes.windll.user32.SetCursorPos(int(x), int(y))
+    time.sleep(0.06)
+    ctypes.windll.user32.mouse_event(0x0002, 0, 0, 0, 0)
+    ctypes.windll.user32.mouse_event(0x0004, 0, 0, 0, 0)
+
+
+def _send_keys(keys: str, wait: float = 0.2) -> None:
+    uia = importlib.import_module("uiautomation")
+    uia.SendKeys(keys, waitTime=wait)
+
+
+def type_text(win: dict[str, Any], text: str, submit: bool = False) -> None:
+    if not is_foreground(win):
+        raise DeskError(f"「{win['title']}」不在前台，拒绝输入")
+    import pyperclip
+
+    pyperclip.copy(text)
+    time.sleep(0.12)
+    if not is_foreground(win):
+        raise DeskError("粘贴前焦点丢失，已中止")
+    _send_keys("{Ctrl}v", 0.2)
+    if submit:
+        _send_keys("{Enter}", 0.2)

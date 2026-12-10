@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "desk-cli"
+version = "0.1.0"
+description = "桌面态势感知（see）与按文字操作（hit）"
+readme = "README.md"
+requires-python = ">=3.10,<3.14"
+license = { text = "MIT" }
+dependencies = ["pillow>=10", "pywin32>=306", "pyperclip>=1.8", "uiautomation>=2.0"]
+
+[project.optional-dependencies]
+ocr = [
+  "winrt-runtime",
+  "winrt-Windows.Foundation",
+  "winrt-Windows.Graphics.Imaging",
+  "winrt-Windows.Media.Ocr",
+  "winrt-Windows.Storage.Streams",
+]
+
+[project.scripts]
+see = "desk.see:main"
+hit = "desk.hit:main"
+
+[tool.setuptools]
+packages = ["desk"]

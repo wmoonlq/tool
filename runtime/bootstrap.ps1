@@ -63,11 +63,12 @@ Copy-Item (Join-Path $PSScriptRoot "sitecustomize.py") $site -Force
 
 Write-Host "[4/6] tools"
 $tools = Join-Path $stage "tools"
-New-Item -ItemType Directory -Force -Path (Join-Path $tools "wechat-mcp"), (Join-Path $tools "proc-mcp"), (Join-Path $tools "msg-mcp"), (Join-Path $tools "app-launcher") | Out-Null
+New-Item -ItemType Directory -Force -Path (Join-Path $tools "wechat-mcp"), (Join-Path $tools "proc-mcp"), (Join-Path $tools "msg-mcp"), (Join-Path $tools "app-launcher"), (Join-Path $tools "desk-cli") | Out-Null
 Copy-Item (Join-Path $root "wechat-mcp\wechat_mcp") (Join-Path $tools "wechat-mcp") -Recurse -Force
 Copy-Item (Join-Path $root "proc-mcp\proc_mcp") (Join-Path $tools "proc-mcp") -Recurse -Force
 Copy-Item (Join-Path $root "msg-mcp\msg_mcp") (Join-Path $tools "msg-mcp") -Recurse -Force
 Copy-Item (Join-Path $root "app-launcher\app_launcher") (Join-Path $tools "app-launcher") -Recurse -Force
+Copy-Item (Join-Path $root "desk-cli\desk") (Join-Path $tools "desk-cli") -Recurse -Force
 Get-ChildItem $tools -Recurse -Include "__pycache__" -Directory | Remove-Item -Recurse -Force
 
 $pth = Get-ChildItem $py -Filter "python*._pth" | Select-Object -First 1
@@ -97,6 +98,16 @@ Write-Host "[5/6] launchers"
 
 @"
 @echo off
+"%~dp0python\python.exe" -m desk.see %*
+"@ | Set-Content -Path (Join-Path $stage "see.cmd") -Encoding ASCII
+
+@"
+@echo off
+"%~dp0python\python.exe" -m desk.hit %*
+"@ | Set-Content -Path (Join-Path $stage "hit.cmd") -Encoding ASCII
+
+@"
+@echo off
 "%~dp0python\python.exe" -m msg_mcp.cli %*
 "@ | Set-Content -Path (Join-Path $stage "msg.cmd") -Encoding ASCII
 
@@ -107,7 +118,7 @@ $log = Join-Path $env:TEMP "agent-runtime-selftest.log"
 $oldEap = $ErrorActionPreference
 $ErrorActionPreference = "Continue"
 try {
-    & (Join-Path $py "python.exe") -c "import wechat_mcp, proc_mcp, msg_mcp, app_launcher, wxauto, psutil, mcp, PIL; print('ok')" 2>&1 |
+    & (Join-Path $py "python.exe") -c "import wechat_mcp, proc_mcp, msg_mcp, app_launcher, desk, wxauto, psutil, mcp, PIL; print('ok')" 2>&1 |
         Out-String | Set-Content $log -Encoding UTF8
     $selfExit = $LASTEXITCODE
 } finally { $ErrorActionPreference = $oldEap }
