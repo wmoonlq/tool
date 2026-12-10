@@ -1,0 +1,27 @@
+name: opencode-procs
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "opencode-procs/**"
+      - ".github/workflows/opencode-procs-test.yml"
+  pull_request:
+    paths:
+      - "opencode-procs/**"
+      - ".github/workflows/opencode-procs-test.yml"
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: opencode-procs
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      # logic.test.ts only imports bun:test and ./logic, so no install step is needed.
+      - run: bun test

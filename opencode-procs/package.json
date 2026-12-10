@@ -1,0 +1,50 @@
+{
+  "name": "opencode-procs",
+  "version": "0.2.0",
+  "description": "OpenCode V2 TUI plugin: /procs (/ps) session process board with busy/idle lamps, turns, context usage and last question.",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/wmoonlq/tool.git",
+    "directory": "opencode-procs"
+  },
+  "homepage": "https://github.com/wmoonlq/tool/tree/main/opencode-procs",
+  "bugs": {
+    "url": "https://github.com/wmoonlq/tool/issues"
+  },
+  "exports": {
+    ".": "./index.ts",
+    "./server": "./index.ts",
+    "./tui": "./tui.tsx"
+  },
+  "files": [
+    "index.ts",
+    "tui.tsx",
+    "logic.ts",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@opencode/plugin": "latest"
+  },
+  "peerDependencies": {
+    "@opentui/core": ">=0.8.0",
+    "@opentui/solid": ">=0.8.0",
+    "solid-js": ">=1.9.0"
+  },
+  "engines": {
+    "opencode": ">=2.1.1"
+  },
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "opencode-v2",
+    "tui",
+    "sessions",
+    "processes"
+  ]
+}
