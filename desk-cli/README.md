@@ -33,6 +33,7 @@ see --no-ocr --no-screenshot # 只要窗口列表（快）
 ```powershell
 hit --window "微信" find "发送"          # 返回坐标与分数
 hit --window "微信" click "发送" --confirm
+hit click-at 1037 339 --confirm          # 按屏幕坐标点（看图后决定）
 hit type "你好" --window "微信" --submit
 hit key "{Enter}" --window "微信"
 ```

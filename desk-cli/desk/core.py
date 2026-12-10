@@ -103,7 +103,28 @@ def foreground_window() -> dict[str, Any] | None:
 
 def is_foreground(win: dict[str, Any]) -> bool:
     fg = foreground_window()
-    return bool(fg) and fg["process"].lower() == win["process"].lower() and win["process"]
+    if not fg:
+        return False
+    if fg["hwnd"] == win["hwnd"]:
+        return True
+    if fg["pid"] and win["pid"] and fg["pid"] == win["pid"]:
+        return True
+    if fg["pid"] and win["pid"]:
+        try:
+            import psutil
+
+            proc = psutil.Process(fg["pid"])
+            for _ in range(4):
+                proc = proc.parent()
+                if proc is None:
+                    break
+                if proc.pid == win["pid"]:
+                    return True
+        except Exception:  # noqa: BLE001
+            pass
+    if fg.get("process") and win.get("process"):
+        return fg["process"].lower() == win["process"].lower()
+    return False
 
 
 # ---------------------------------------------------------------- 抓屏

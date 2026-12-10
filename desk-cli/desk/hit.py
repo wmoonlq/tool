@@ -55,6 +55,15 @@ def cmd_click(args) -> int:
     return 0
 
 
+def cmd_click_at(args) -> int:
+    if not args.confirm:
+        print("坐标点击是危险操作：确认后加 --confirm", file=sys.stderr)
+        return 2
+    core.click_at(args.x, args.y)
+    print(json.dumps({"clicked": True, "at": [args.x, args.y]}, ensure_ascii=False))
+    return 0
+
+
 def cmd_type(args) -> int:
     win = core.find_window(args.window)
     if not win:
@@ -99,6 +108,12 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--index", type=int, default=0, help="多个匹配时点第几个")
     s.add_argument("--confirm", action="store_true", help="必须显式确认")
     s.set_defaults(func=cmd_click)
+
+    s = sub.add_parser("click-at", help="按屏幕绝对坐标点击（看图后决定坐标）")
+    s.add_argument("x", type=int)
+    s.add_argument("y", type=int)
+    s.add_argument("--confirm", action="store_true", help="必须显式确认")
+    s.set_defaults(func=cmd_click_at)
 
     s = sub.add_parser("type", help="向指定窗口输入文本")
     s.add_argument("text")
