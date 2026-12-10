@@ -325,6 +325,10 @@ def click_at(x: int, y: int) -> None:
 
 
 def _send_keys(keys: str, wait: float = 0.2) -> None:
+    try:
+        ctypes.windll.ole32.CoInitializeEx(None, 0x2)
+    except Exception:  # noqa: BLE001
+        pass
     uia = importlib.import_module("uiautomation")
     uia.SendKeys(keys, waitTime=wait)
 

@@ -262,6 +262,10 @@ def activate(hwnd: int) -> bool:
 
 
 def send_keys(keys: str, wait: float = 0.2) -> None:
+    try:
+        ctypes.windll.ole32.CoInitializeEx(None, 0x2)
+    except Exception:  # noqa: BLE001
+        pass
     SendKeys(keys, waitTime=wait)
 
 

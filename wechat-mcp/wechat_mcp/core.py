@@ -81,8 +81,19 @@ class _FileLock:
         return False
 
 
+def _co_init() -> None:
+    """按线程初始化 COM（MCP 的工具调用可能跑在子线程）。"""
+    try:
+        import ctypes
+
+        ctypes.windll.ole32.CoInitializeEx(None, 0x2)  # APARTMENTTHREADED
+    except Exception:  # noqa: BLE001
+        pass
+
+
 @contextmanager
 def operation(timeout: float = 90.0):
+    _co_init()
     with _lock:
         with _FileLock(timeout):
             yield
@@ -389,7 +400,17 @@ def send_image(contact: str, image: str, caption: str = "") -> dict[str, Any]:
         try:
             with _quiet():
                 target = _open_chat(wx, contact)
-                wx.SendFiles([path])
+                from wxauto.utils import SetClipboardFiles
+
+                edit = wx.ChatBox.EditControl(searchDepth=10)
+                edit.Click(simulateMove=False)
+                time.sleep(0.3)
+                SetClipboardFiles([path])
+                time.sleep(0.2)
+                edit.SendKeys("{Ctrl}v")
+                time.sleep(1.2)
+                edit.SendKeys("{Enter}")
+                time.sleep(1.0)
                 ok, last = _confirm_image(wx)
                 if caption.strip():
                     wx.SendMsg(caption)
