@@ -82,13 +82,21 @@ def find_window(title: str) -> dict[str, Any] | None:
     cands = [w for w in windows() if title.lower() in w["title"].lower()]
     if not cands:
         return None
+    # 排除托盘/辅助小窗（237x39 这类）
+    big = [
+        w
+        for w in cands
+        if (w["rect"][2] - w["rect"][0]) >= 200 and (w["rect"][3] - w["rect"][1]) >= 100
+    ]
+    if big:
+        cands = big
     for w in cands:
         if w["title"] == title:
             return w
     for w in cands:
         if w["class"].startswith("Qt"):
             return w
-    return cands[0]
+    return max(cands, key=lambda w: (w["rect"][2] - w["rect"][0]) * (w["rect"][3] - w["rect"][1]))
 
 
 def foreground_window() -> dict[str, Any] | None:
