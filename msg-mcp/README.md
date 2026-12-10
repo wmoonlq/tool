@@ -16,6 +16,10 @@ msg (MCP/CLI)
 |---|---|---|---|
 | `wechat` | PC 微信 3.9.x | UIAutomation（wxauto） | ✅ 稳定 |
 | `wechat4` | Weixin 4.x（含 4.2+） | `Ctrl+F` + 本地 OCR 定位，无 UIA | ⚠️ 实验性 |
+| `feishu` | 飞书 | 复用 `lark-cli`（bot 身份） | ✅ 可用 |
+
+飞书的申请路径、权限清单、chat_id 获取和报错对照见
+[docs/feishu-setup.md](docs/feishu-setup.md)。
 
 `wechat4` 的取舍：
 
