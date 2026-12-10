@@ -10,6 +10,7 @@ import ctypes
 import os
 import re
 import time
+from ctypes import wintypes
 from typing import Any
 
 import pyperclip
@@ -97,13 +98,52 @@ def ensure_window() -> int | None:
 
 
 def focus(hwnd: int) -> bool:
-    win32gui.ShowWindow(hwnd, 9)
+    """把窗口置前。Windows 有前台锁，需要 AttachThreadInput 才能稳定生效。"""
     try:
-        win32gui.SetForegroundWindow(hwnd)
+        if win32gui.IsIconic(hwnd):
+            win32gui.ShowWindow(hwnd, 9)
+        if is_focused(hwnd):
+            return True
+
+        # Windows 前台锁：先发一次 Alt 键解锁，再 SetForegroundWindow
+        try:
+            import win32api
+            import win32con
+
+            win32api.keybd_event(win32con.VK_MENU, 0, 0, 0)
+            win32api.keybd_event(win32con.VK_MENU, 0, win32con.KEYEVENTF_KEYUP, 0)
+            time.sleep(0.08)
+            win32gui.SetForegroundWindow(hwnd)
+            time.sleep(0.3)
+            if is_focused(hwnd):
+                return True
+        except Exception:  # noqa: BLE001
+            pass
+
+        import win32process
+
+        fg = win32gui.GetForegroundWindow()
+        try:
+            fg_thread = win32process.GetWindowThreadProcessId(fg)[0]
+            target_thread = win32process.GetWindowThreadProcessId(hwnd)[0]
+            if fg_thread and target_thread and fg_thread != target_thread:
+                win32process.AttachThreadInput(fg_thread, target_thread, True)
+                try:
+                    win32gui.SetForegroundWindow(hwnd)
+                finally:
+                    win32process.AttachThreadInput(fg_thread, target_thread, False)
+            else:
+                win32gui.SetForegroundWindow(hwnd)
+        except Exception:  # noqa: BLE001
+            try:
+                win32gui.BringWindowToTop(hwnd)
+            except Exception:  # noqa: BLE001
+                pass
+
+        time.sleep(0.35)
+        return is_focused(hwnd)
     except Exception:  # noqa: BLE001
-        pass
-    time.sleep(0.4)
-    return win32gui.GetForegroundWindow() == hwnd
+        return False
 
 
 def rect(hwnd: int) -> tuple[int, int, int, int]:
@@ -132,16 +172,106 @@ def _not_blank(img) -> bool:
         return True
 
 
-# ---------------------------------------------------------------- 键盘
+# ---------------------------------------------------------------- 焦点安全
+
+
+class GUITHREADINFO(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", wintypes.DWORD),
+        ("flags", wintypes.DWORD),
+        ("hwndActive", wintypes.HWND),
+        ("hwndFocus", wintypes.HWND),
+        ("hwndCapture", wintypes.HWND),
+        ("hwndMenuOwner", wintypes.HWND),
+        ("hwndMoveSize", wintypes.HWND),
+        ("hwndCaret", wintypes.HWND),
+        ("rcCaret", wintypes.RECT),
+    ]
+
+
+def pid_of(hwnd: int) -> int:
+    import win32process
+
+    try:
+        return win32process.GetWindowThreadProcessId(hwnd)[0]
+    except Exception:  # noqa: BLE001
+        return 0
+
+
+def focused_hwnd() -> int:
+    info = GUITHREADINFO(cbSize=ctypes.sizeof(GUITHREADINFO))
+    try:
+        ctypes.windll.user32.GetGUIThreadInfo(0, ctypes.byref(info))
+    except Exception:  # noqa: BLE001
+        return 0
+    return int(info.hwndFocus or 0)
+
+
+def _proc_name(pid: int) -> str:
+    try:
+        import psutil
+
+        return psutil.Process(pid).name().lower()
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def is_focused(hwnd: int) -> bool:
+    """前台窗口是否属于目标应用（按进程名判断，免疫句柄变化/多进程）。"""
+    fg = win32gui.GetForegroundWindow()
+    if not fg:
+        return False
+    target_name = _proc_name(pid_of(hwnd))
+    fg_name = _proc_name(pid_of(fg))
+    if not target_name or not fg_name:
+        return False
+    if fg_name == target_name:
+        return True
+    # 渲染进程可能是同族不同名（Weixin.exe / WeixinApp.exe）
+    return fg_name.split(".")[0] == target_name.split(".")[0]
+
+
+def activate(hwnd: int) -> bool:
+    """稳定激活：置顶 + Alt 解锁 + SetForegroundWindow。"""
+    if is_focused(hwnd):
+        return True
+    try:
+        import win32con
+
+        win32gui.ShowWindow(hwnd, 9)
+        win32gui.SetWindowPos(
+            hwnd,
+            win32con.HWND_TOP,
+            0,
+            0,
+            0,
+            0,
+            win32con.SWP_NOMOVE | win32con.SWP_NOSIZE | win32con.SWP_SHOWWINDOW,
+        )
+    except Exception:  # noqa: BLE001
+        pass
+    if focus(hwnd):
+        return True
+
+    left, top, right, _ = rect(hwnd)
+    click((left + right) // 2, top + 10)  # 标题栏空白处，只激活不拖动
+    time.sleep(0.4)
+    if not focus(hwnd):
+        return False
+    return is_focused(hwnd)
 
 
 def send_keys(keys: str, wait: float = 0.2) -> None:
     SendKeys(keys, waitTime=wait)
 
 
-def paste_text(text: str) -> None:
+def paste_text(text: str, require_focus: int | None = None) -> None:
+    if require_focus is not None and not is_focused(require_focus):
+        raise RuntimeError("目标窗口没有焦点，拒绝粘贴（避免输入到别的窗口）")
     pyperclip.copy(text)
     time.sleep(0.1)
+    if require_focus is not None and not is_focused(require_focus):
+        raise RuntimeError("粘贴前焦点丢失，已中止")
     send_keys("{Ctrl}v", 0.2)
 
 

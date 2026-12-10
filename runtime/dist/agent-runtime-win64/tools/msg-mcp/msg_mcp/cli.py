@@ -52,6 +52,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--text")
     s.add_argument("--text-file")
     s.add_argument("--at", action="append")
+    s.add_argument("--dry-run", action="store_true", help="只定位校验，不输入")
     s.set_defaults(func=_cmd_send)
 
     s = sub.add_parser("image", help="发图片")
@@ -59,6 +60,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--to", required=True)
     s.add_argument("--path", required=True)
     s.add_argument("--caption", default="")
+    s.add_argument("--dry-run", action="store_true")
     s.set_defaults(func=_cmd_image)
 
     s = sub.add_parser("shot", help="截屏并发送")
@@ -109,12 +111,27 @@ def _text(args) -> str:
 
 
 def _cmd_send(a):
-    r = registry.get(a.channel).send_text(a.to, _text(a), at=a.at)
+    r = registry.call(
+        registry.get(a.channel), "send_text", a.to, _text(a), at=a.at, dry_run=a.dry_run
+    )
+    if isinstance(r, dict) and r.get("dry_run"):
+        _out(r, a.json, lambda d: f"dry-run：已定位「{d.get('target', a.to)}」并通过校验（未输入）")
+        return
     _out(r, a.json, lambda d: f"已发送给「{d.get('target', a.to)}」")
 
 
 def _cmd_image(a):
-    r = registry.get(a.channel).send_image(a.to, a.path, caption=a.caption)
+    r = registry.call(
+        registry.get(a.channel),
+        "send_image",
+        a.to,
+        a.path,
+        caption=a.caption,
+        dry_run=a.dry_run,
+    )
+    if isinstance(r, dict) and r.get("dry_run"):
+        _out(r, a.json, lambda d: f"dry-run：已定位「{d.get('target', a.to)}」（未发送）")
+        return
     _out(r, a.json, lambda d: f"已发送图片给「{d.get('target', a.to)}」")
 
 

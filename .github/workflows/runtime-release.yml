@@ -8,6 +8,7 @@ on:
       - "wechat-mcp/wechat_mcp/**"
       - "proc-mcp/proc_mcp/**"
       - "msg-mcp/msg_mcp/**"
+      - "app-launcher/app_launcher/**"
       - "wechat-mcp/vendor/**"
       - ".github/workflows/runtime-release.yml"
   workflow_dispatch:

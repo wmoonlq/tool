@@ -12,9 +12,11 @@
 │       └── sitecustomize.py    # 启动时把 tools\* 加入 sys.path
 ├── tools\
 │   ├── wechat-mcp\wechat_mcp\
-│   └── proc-mcp\proc_mcp\
+│   ├── proc-mcp\proc_mcp\
+│   └── app-launcher\app_launcher\
 ├── wx.cmd                      # 微信 CLI
 ├── proc.cmd                    # 进程 CLI
+├── app.cmd                     # 应用启动 CLI
 └── python.cmd                  # 裸 python
 ```
 

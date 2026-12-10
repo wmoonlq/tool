@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "app-launcher"
+version = "0.1.0"
+description = "按名称启动本机应用（模糊匹配，模糊时反问）"
+readme = "README.md"
+requires-python = ">=3.10,<3.14"
+license = { text = "MIT" }
+dependencies = ["pywin32>=306"]
+
+[project.scripts]
+app = "app_launcher.cli:main"
+
+[tool.setuptools]
+packages = ["app_launcher"]
