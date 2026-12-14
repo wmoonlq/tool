@@ -1,6 +1,6 @@
-{
+﻿{
   "name": "opencode-procs",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "OpenCode V2 TUI plugin: /procs (/ps) session process board with busy/idle lamps, turns, context usage and last question.",
   "type": "module",
   "license": "MIT",

@@ -39,6 +39,30 @@ export function isActiveSession(session: SessionActivity, now: number): boolean 
   return delta >= 0 && delta < ACTIVE_MS
 }
 
+/** 统一目录写法：斜杠归一、去掉尾部斜杠、Windows 下大小写不敏感。 */
+export function normalizeDirectory(value: string | undefined | null): string {
+  return (value ?? "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase()
+}
+
+/**
+ * 卡片上的目录标签：当前工作目录显示“本目录”，其他目录优先用项目名，
+ * 没有项目名时取路径最后两段，避免同名目录（如两个 Project）分不清。
+ */
+export function directoryLabel(
+  directory: string | undefined | null,
+  current: string | undefined | null,
+  project?: string | undefined,
+): string {
+  const dir = normalizeDirectory(directory)
+  if (!dir) return "未知目录"
+  if (dir === normalizeDirectory(current)) return "本目录"
+  const name = project?.trim()
+  if (name) return name
+  const raw = (directory ?? "").replace(/\\/g, "/").replace(/\/+$/, "")
+  const parts = raw.split("/")
+  return parts.slice(-2).join("/")
+}
+
 export function truncate(value: string, max: number): string {
   const text = value.replace(/\s+/g, " ").trim()
   if (max <= 1) return ""

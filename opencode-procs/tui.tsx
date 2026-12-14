@@ -2,12 +2,14 @@ import { Plugin, usePlugin } from "@opencode/plugin/tui"
 import type { Context, PanelInput } from "@opencode/plugin/tui/context"
 import type { SessionInfo } from "@opencode/client"
 import { ErrorBoundary, Index, Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js"
-import { computeStats, contextInfo, isActiveSession, shortTime, truncate } from "./logic"
+import { computeStats, contextInfo, directoryLabel, isActiveSession, normalizeDirectory, shortTime, truncate } from "./logic"
 import type { MessageLike, Stats, UsageLike } from "./logic"
 
 const PANEL = "oc-processes.list"
 const BOARD_ROUTE = "oc-processes.board"
 const MAX_ROWS = 200
+const REMOTE_LIMIT = 500
+const REMOTE_MS = 5000
 const BLINK_MS = 450
 
 const BUSY_ON = "#25D8FF"
@@ -34,6 +36,7 @@ type Row = {
   readonly session: SessionInfo
   readonly running: boolean
   readonly title: string
+  readonly dir: string
   readonly created: string
   readonly updated: string
   readonly turns: number
@@ -48,6 +51,7 @@ function ProcessPanel(props: { readonly panel: PanelInput }) {
   const context = usePlugin()
   const theme = context.theme
   const location = context.location ?? context.data.location.default()
+  let disposed = false
   const [tick, setTick] = createSignal(0)
   const [blink, setBlink] = createSignal(true)
   const [selectedId, setSelectedId] = createSignal<string | undefined>()
@@ -71,13 +75,75 @@ function ProcessPanel(props: { readonly panel: PanelInput }) {
     }, 150)
   }
 
+  // TUI 内存里只有当前工作目录的会话；其他目录的会话从 server API 拉取（不传 directory = 全量）。
+  // 每 5 秒轮询一次，running 状态用 session.active() 的全量快照，跨目录也能亮灯。
+  const [remote, setRemote] = createSignal<{ readonly list: readonly SessionInfo[]; readonly active: ReadonlySet<string> }>({
+    list: [],
+    active: new Set<string>(),
+  })
+  let remoteLoading = false
+  let remoteQueued = false
+  let remoteWarnAt = 0
+
+  const loadRemote = () => {
+    if (disposed) return
+    if (remoteLoading) {
+      remoteQueued = true
+      return
+    }
+    remoteLoading = true
+    let sessionsRequest: Promise<{ readonly data?: readonly SessionInfo[] }>
+    try {
+      sessionsRequest = context.client.session.list({ limit: REMOTE_LIMIT, order: "desc" })
+    } catch (error) {
+      remoteLoading = false
+      const now = Date.now()
+      if (now - remoteWarnAt > 60_000) {
+        remoteWarnAt = now
+        console.warn("[oc-processes] cross-directory session list unavailable", error)
+      }
+      return
+    }
+    const activeRequest = Promise.resolve()
+      .then(() => context.client.session.active())
+      .catch(() => ({}) as Record<string, { readonly type?: string }>)
+    void Promise.all([sessionsRequest, activeRequest])
+      .then(([page, active]) => {
+        if (disposed) return
+        const list = Array.isArray(page?.data) ? page.data : []
+        const running = new Set<string>()
+        for (const [sessionID, value] of Object.entries(active ?? {})) {
+          if ((value as { readonly type?: string })?.type === "running") running.add(sessionID)
+        }
+        setRemote({ list, active: running })
+      })
+      .catch((error) => {
+        const now = Date.now()
+        if (now - remoteWarnAt > 60_000) {
+          remoteWarnAt = now
+          console.warn("[oc-processes] cross-directory session list unavailable", error)
+        }
+      })
+      .finally(() => {
+        remoteLoading = false
+        if (remoteQueued && !disposed) {
+          remoteQueued = false
+          loadRemote()
+        }
+      })
+  }
+  void loadRemote()
+  const remoteTimer = setInterval(loadRemote, REMOTE_MS)
+
   // 闪烁灯：450ms 一次；其余耗时数据每秒刷新一次。
   const blinkTimer = setInterval(() => setBlink((value) => !value), BLINK_MS)
   const timer = setInterval(bump, 1000)
   const stopEvents = context.data.listen(scheduleBump)
   onCleanup(() => {
+    disposed = true
     clearInterval(blinkTimer)
     clearInterval(timer)
+    clearInterval(remoteTimer)
     if (pendingBump) clearTimeout(pendingBump)
     stopEvents()
   })
@@ -126,6 +192,47 @@ function ProcessPanel(props: { readonly panel: PanelInput }) {
     return map
   })
 
+  // 项目名用于卡片上的目录标签（跨目录时比裸目录名更好认）。
+  const projectNames = createMemo(() => {
+    tick()
+    const map = new Map<string, string>()
+    try {
+      for (const project of context.data.project.list()) {
+        if (project.name) map.set(project.id, project.name)
+      }
+    } catch {
+      // project 数据还没同步好时退回目录名
+    }
+    return map
+  })
+
+  let projectsSynced = false
+  const syncProjects = () => {
+    if (projectsSynced) return
+    projectsSynced = true
+    try {
+      if (context.data.project.list().length > 0) return
+    } catch {
+      // 继续尝试 sync
+    }
+    void context.data.project
+      .sync()
+      .then(scheduleBump)
+      .catch((error) => console.warn("[oc-processes] project list unavailable", error))
+  }
+  syncProjects()
+
+  const currentDirectory = () => normalizeDirectory(location.directory)
+
+  const isRunning = (sessionID: string): boolean => {
+    if (remote().active.has(sessionID)) return true
+    try {
+      return context.data.session.status(sessionID) === "running"
+    } catch {
+      return false
+    }
+  }
+
   const statsCache = new Map<string, { readonly stamp: string; readonly stats: Stats }>()
 
   // 会话统计按需计算：只算当前可见的卡片，滚到哪算到哪，避免一次拉几百个会话的消息。
@@ -164,23 +271,20 @@ function ProcessPanel(props: { readonly panel: PanelInput }) {
 
   const buildRow = (session: SessionInfo): Row => {
     const currentYear = new Date().getFullYear()
-    let running = false
-    try {
-      running = context.data.session.status(session.id) === "running"
-    } catch {
-      running = false
-    }
+    const running = isRunning(session.id)
     const stats = statsFor(session)
     const modelRef = (session as SessionInfo & SessionExtra).model
     const model =
       modelRef?.providerID && modelRef.id ? modelMap().get(`${modelRef.providerID}\u0000${modelRef.id}`) : undefined
     const limit = model?.limit?.context ?? 0
     const usageInfo = contextInfo(stats.used, limit)
+    const dir = directoryLabel(session.location?.directory, currentDirectory(), projectNames().get(session.projectID))
 
     return {
       session,
       running,
       title: truncate(session.title ?? "(未命名会话)", 80),
+      dir,
       created: shortTime(session.time.created, currentYear),
       updated: shortTime(stats.lastAt || session.time.updated, currentYear),
       turns: stats.turns,
@@ -192,21 +296,25 @@ function ProcessPanel(props: { readonly panel: PanelInput }) {
     }
   }
 
-  // 全部候选会话：只做过滤 / 排序 / 截断，不碰消息，滚动时成本恒定。
+  // 全部候选会话：server 拉到的跨目录列表 + 当前 TUI 内存里的会话，按 id 合并（内存里的更新优先）。
+  // 只做过滤 / 排序 / 截断，不碰消息，滚动时成本恒定。
   const sessions = createMemo<SessionInfo[]>(() => {
     tick()
+    const now = Date.now()
+    const merged = new Map<string, SessionInfo>()
+    for (const session of remote().list) merged.set(session.id, session)
     try {
-      const rawValue = context.data.session.list()
-      const raw = Array.isArray(rawValue) ? rawValue : []
-      const now = Date.now()
-      return raw
-        .filter((session) => isActiveSession(session, now))
-        .toSorted((left, right) => right.time.updated - left.time.updated)
-        .slice(0, MAX_ROWS)
+      for (const session of context.data.session.list()) {
+        const previous = merged.get(session.id)
+        if (!previous || session.time.updated >= previous.time.updated) merged.set(session.id, session)
+      }
     } catch (error) {
-      console.warn("[oc-processes] session list unavailable", error)
-      return []
+      console.warn("[oc-processes] local session list unavailable", error)
     }
+    return [...merged.values()]
+      .filter((session) => isActiveSession(session, now))
+      .toSorted((left, right) => right.time.updated - left.time.updated)
+      .slice(0, MAX_ROWS)
   })
 
   const visibleSessions = createMemo(() => {
@@ -253,7 +361,6 @@ function ProcessPanel(props: { readonly panel: PanelInput }) {
   const retries = new Map<string, number>()
   const queue: string[] = []
   let active = 0
-  let disposed = false
   onCleanup(() => {
     disposed = true
     queue.length = 0
@@ -424,14 +531,10 @@ function ProcessPanel(props: { readonly panel: PanelInput }) {
     return session ? buildRow(session) : undefined
   }
 
-  const runningCount = () =>
-    sessions().reduce((count, session) => {
-      try {
-        return context.data.session.status(session.id) === "running" ? count + 1 : count
-      } catch {
-        return count
-      }
-    }, 0)
+  const runningCount = () => sessions().reduce((count, session) => (isRunning(session.id) ? count + 1 : count), 0)
+
+  const directoryCount = () =>
+    new Set(sessions().map((session) => normalizeDirectory(session.location?.directory))).size
 
   const move = (delta: number) => {
     const list = sessions()
@@ -473,6 +576,7 @@ function ProcessPanel(props: { readonly panel: PanelInput }) {
       })
       await Promise.race([context.client.session.interrupt({ sessionID: row.session.id }), timeout])
       context.ui.toast.show({ message: `已中断：${row.title}`, variant: "success" })
+      loadRemote()
     } catch (error) {
       context.ui.toast.show({
         message: `中断失败：${error instanceof Error ? error.message : String(error)}`,
@@ -515,7 +619,7 @@ function ProcessPanel(props: { readonly panel: PanelInput }) {
       { id: "oc-processes.jump", bind: "return", run: jump },
       { id: "oc-processes.interrupt", bind: "i", run: () => void interrupt() },
       { id: "oc-processes.close-tab", bind: "x", run: closeTab },
-      { id: "oc-processes.refresh", bind: "r", run: bump },
+      { id: "oc-processes.refresh", bind: "r", run: () => { bump(); loadRemote() } },
       { id: "oc-processes.quit", bind: "q", run: () => props.panel.close() },
       { id: "oc-processes.escape", bind: "escape", run: () => props.panel.close() },
     ],
@@ -549,12 +653,12 @@ function ProcessPanel(props: { readonly panel: PanelInput }) {
       }}
     >
       <text fg={theme.text.base}>
-        {`活跃会话（3 天内） · ${sessions().length} 个 · ${runningCount()} 个在跑 · 共 ${
+        {`活跃会话（3 天内 · 跨目录） · ${sessions().length} 个 · ${runningCount()} 个在跑 · ${directoryCount()} 个目录 · 共 ${
           context.ui.tabs.enabled() ? (context.ui.tabs.list()?.length ?? 0) : 0
         } 个标签${scrollInfo()}`}
       </text>
       <text fg={theme.text.faint}>
-        {"● 蓝=忙  ● 绿=闲  ·  鼠标单击选中 / 再点跳转  ·  滚轮跨行  ·  ↑↓←→ / hjkl 选择   ⏎ 跳转   i 中断   x 关标签   q 关闭"}
+        {"● 蓝=忙  ● 绿=闲  ·  鼠标单击选中 / 再点跳转  ·  滚轮跨行  ·  ↑↓←→ / hjkl 选择   ⏎ 跳转   i 中断   x 关标签   r 刷新   q 关闭"}
       </text>
       <box height={1} />
       <Show
@@ -567,7 +671,7 @@ function ProcessPanel(props: { readonly panel: PanelInput }) {
               const isSelected = () => row().session.id === selectedId()
               const inner = () => Math.max(10, cellWidth() - 4)
               const title = () => truncate(row().title, Math.max(8, inner() - 2))
-              const line2 = () => truncate(`建 ${row().created} → ${row().updated}`, inner())
+              const line2 = () => truncate(`${row().dir} · 建 ${row().created} → ${row().updated}`, inner())
               const line3 = () => truncate(`${row().turns} 轮 · ctx ${row().context}`, inner())
               const line4 = () => truncate(`问：${row().question || "-"}`, inner())
               const dot = () => (blink() ? "●" : "○")

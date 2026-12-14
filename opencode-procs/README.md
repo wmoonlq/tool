@@ -1,15 +1,16 @@
 # opencode-procs
 
-OpenCode **V2** TUI 插件，提供 `/procs`（别名 `/ps`）会话进程面板：一屏宫格展示最近 3 天内活跃的顶层会话。
+OpenCode **V2** TUI 插件，提供 `/procs`（别名 `/ps`）会话进程面板：一屏宫格展示最近 3 天内活跃的顶层会话，**跨工作目录汇总**（本机能看到的 OpenCode 会话都会出现在同一个面板里）。
 
 每个会话一张卡片，显示：
 
 - **忙/闲闪烁灯**：蓝色 = 正在跑，绿色 = 空闲（450ms 交替）
+- 目录标签（当前目录显示「本目录」，其他目录显示项目名或路径尾部）
 - 创建时间 → 最近活动时间
 - 轮次，以及上下文占用 `已用/上限 百分比`（≥60% 变黄，≥80% 变红）
 - 最近一条用户提问
 
-面板内可直接跳转会话、中断正在跑的会话、关闭标签页，不用来回切 tab。会话多到一屏放不下时，鼠标滚轮（或 `↑↓` / `jk`）按行移动选中项，视口自动跟随滚动。
+面板内可直接跳转会话、中断正在跑的会话、关闭标签页，不用来回切 tab。会话多到一屏放不下时，鼠标滚轮（或 `↑↓` / `jk`）按行移动选中项，视口自动跟随滚动。其他目录里正在跑的会话也能直接中断。
 
 ## 安装
 
@@ -81,6 +82,9 @@ opencode plugin add -g /path/to/tool/opencode-procs
 - 开发并验证于 **OpenCode v2.1.1**（V2）。
 - 使用 V2 插件 API：`session.panel` 插槽、`context.ui.panel.open`、`context.ui.router`、
   `context.keymap.layer` 的 `slash` 注册，以及 `context.data.session.*`。V1 不保证可用。
+- 跨目录列表来自 `context.client.session.list()`（不传 `directory`）；忙/闲状态来自
+  `context.client.session.active()`，每 5 秒轮询一次。跳转跨目录会话是否切换工作目录，
+  取决于当前 TUI 版本的路由实现；列表 / 详情 / 中断不受影响。
 - 由于插槽 / 命令 API 仍在演进，升级 OpenCode 后如遇异常，请先确认版本并把日志反馈上来。
 
 ## 数据与隐私
@@ -92,7 +96,9 @@ opencode plugin add -g /path/to/tool/opencode-procs
 ## 已知限制
 
 - 只展示**顶层会话**（不含 subagent）、**未归档**、且 **3 天内**有更新；目前这是固定策略，尚不可配置。
-- 最多展示 200 个会话；超出后请先归档。卡片统计只按当前可见的一页计算，滚动时才补算。
+- 跨目录列表按“创建时间倒序”取最近 500 个会话再过滤，理论上创建很早但当天仍在更新的会话可能落在窗口外；
+  点 `r` 可立即刷新。最多展示 200 个会话；超出后请先归档。
+- 卡片统计只按当前可见的一页计算，滚动时才补算；消息按需同步（最近一页），所以「轮次」是已同步窗口内的计数，不是全量历史；上下文占用取最近一次 assistant 的 token，不受影响。
 - 界面文案目前为中文，未做 i18n。
 
 ## 开发
@@ -108,8 +114,8 @@ bun test      # logic.test.ts 为纯函数单测，无需安装依赖
 ## English
 
 An OpenCode V2 TUI plugin that adds `/procs` (alias `/ps`): a grid board of active top-level sessions from the
-last three days, with blinking busy/idle indicators, turn count, context usage, and the latest user question.
-Jump to a session, interrupt a running one, or close its tab without leaving the keyboard.
+last three days **across all working directories**, with blinking busy/idle indicators, turn count, context usage,
+and the latest user question. Jump to a session, interrupt a running one, or close its tab without leaving the keyboard.
 
 Install by copying this directory into `~/.config/opencode/plugins/oc-processes` and restarting OpenCode,
 or point `plugins` in `opencode.json(c)` at this directory.

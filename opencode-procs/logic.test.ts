@@ -3,8 +3,10 @@ import {
   ACTIVE_MS,
   computeStats,
   contextInfo,
+  directoryLabel,
   formatTokens,
   isActiveSession,
+  normalizeDirectory,
   shortTime,
   truncate,
 } from "./logic"
@@ -147,5 +149,33 @@ describe("truncate", () => {
   test("does not split surrogate pairs", () => {
     expect(truncate("😀😀😀😀", 3)).toBe("😀😀…")
     expect(truncate("😀😀😀", 3)).toBe("😀😀😀")
+  })
+})
+
+describe("normalizeDirectory", () => {
+  test("normalizes slashes, trailing separators and case", () => {
+    expect(normalizeDirectory("E:\\AICoding\\tool\\")).toBe("e:/aicoding/tool")
+    expect(normalizeDirectory("e:/aicoding/tool")).toBe("e:/aicoding/tool")
+    expect(normalizeDirectory(undefined)).toBe("")
+    expect(normalizeDirectory(null)).toBe("")
+  })
+})
+
+describe("directoryLabel", () => {
+  test("marks the current directory", () => {
+    expect(directoryLabel("E:\\AICoding\\tool", "e:/aicoding/tool", "tool")).toBe("本目录")
+  })
+
+  test("uses the project name for other directories", () => {
+    expect(directoryLabel("E:/nft/NFTurbo_Server", "C:/Users/wlq", "NFTurbo_Server")).toBe("NFTurbo_Server")
+  })
+
+  test("falls back to the last two path segments", () => {
+    expect(directoryLabel("E:/holis/LLMentor/agent", "C:/Users/wlq")).toBe("LLMentor/agent")
+    expect(directoryLabel("E:/Project", "C:/Users/wlq")).toBe("E:/Project")
+  })
+
+  test("handles a missing directory", () => {
+    expect(directoryLabel(undefined, "C:/Users/wlq")).toBe("未知目录")
   })
 })
