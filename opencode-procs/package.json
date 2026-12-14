@@ -1,7 +1,7 @@
 ﻿{
   "name": "opencode-procs",
-  "version": "0.3.0",
-  "description": "OpenCode V2 TUI plugin: /procs (/ps) session process board with busy/idle lamps, turns, context usage and last question.",
+  "version": "0.4.0",
+  "description": "OpenCode V2 TUI plugin: /procs (/ps) htop-style session list with search, filters, sort modes, context bars and relative timestamps.",
   "type": "module",
   "license": "MIT",
   "repository": {

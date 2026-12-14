@@ -2,13 +2,21 @@ import { describe, expect, test } from "bun:test"
 import {
   ACTIVE_MS,
   computeStats,
+  contextBar,
   contextInfo,
   directoryLabel,
   formatTokens,
   isActiveSession,
+  nextSort,
   normalizeDirectory,
+  padEndWidth,
+  padStartWidth,
+  relativeTime,
   shortTime,
+  sortLabel,
+  textWidth,
   truncate,
+  truncateWidth,
 } from "./logic"
 
 const now = new Date(2026, 10, 30, 12, 0, 0).getTime()
@@ -177,5 +185,77 @@ describe("directoryLabel", () => {
 
   test("handles a missing directory", () => {
     expect(directoryLabel(undefined, "C:/Users/wlq")).toBe("未知目录")
+  })
+})
+
+describe("textWidth", () => {
+  test("counts CJK as two columns and ASCII as one", () => {
+    expect(textWidth("abc")).toBe(3)
+    expect(textWidth("中文")).toBe(4)
+    expect(textWidth("a中b")).toBe(4)
+    expect(textWidth("")).toBe(0)
+    expect(textWidth("😀")).toBe(2)
+  })
+})
+
+describe("truncateWidth", () => {
+  test("truncates by display columns", () => {
+    expect(truncateWidth("中文中文", 5)).toBe("中文…")
+    expect(truncateWidth("abc", 5)).toBe("abc")
+    expect(truncateWidth("abcdef", 4)).toBe("abc…")
+    expect(truncateWidth("abcdef", 0)).toBe("")
+  })
+
+  test("does not split surrogate pairs", () => {
+    expect(truncateWidth("😀😀😀", 5)).toBe("😀😀…")
+    expect(truncateWidth("😀😀", 4)).toBe("😀😀")
+  })
+})
+
+describe("pad helpers", () => {
+  test("padEndWidth accounts for wide characters", () => {
+    expect(padEndWidth("中", 4)).toBe("中  ")
+    expect(padEndWidth("abcd", 3)).toBe("abcd")
+  })
+
+  test("padStartWidth right-aligns numbers", () => {
+    expect(padStartWidth("7", 3)).toBe("  7")
+    expect(padStartWidth("1234", 3)).toBe("1234")
+  })
+})
+
+describe("relativeTime", () => {
+  test("formats recent deltas", () => {
+    expect(relativeTime(now - 10_000, now)).toBe("刚刚")
+    expect(relativeTime(now - 5 * 60_000, now)).toBe("5m")
+    expect(relativeTime(now - 3 * 3_600_000, now)).toBe("3h")
+    expect(relativeTime(now - 2 * 86_400_000, now)).toBe("2d")
+  })
+
+  test("falls back to a date and tolerates clock skew", () => {
+    expect(relativeTime(new Date(2026, 10, 1, 9, 0).getTime(), now)).toBe("11-01")
+    expect(relativeTime(now + 60_000, now)).toBe("刚刚")
+    expect(relativeTime(0, now)).toBe("-")
+  })
+})
+
+describe("contextBar", () => {
+  test("fills proportionally and clamps", () => {
+    expect(contextBar(0, 5)).toEqual({ bar: "░░░░░", filled: 0 })
+    expect(contextBar(40, 5)).toEqual({ bar: "██░░░", filled: 2 })
+    expect(contextBar(100, 5)).toEqual({ bar: "█████", filled: 5 })
+    expect(contextBar(250, 5)).toEqual({ bar: "█████", filled: 5 })
+    expect(contextBar(-10, 5).filled).toBe(0)
+  })
+})
+
+describe("sort cycle", () => {
+  test("cycles through all keys", () => {
+    expect(nextSort("updated")).toBe("created")
+    expect(nextSort("created")).toBe("dir")
+    expect(nextSort("dir")).toBe("status")
+    expect(nextSort("status")).toBe("updated")
+    expect(sortLabel("updated")).toBe("更新时间")
+    expect(sortLabel("status")).toBe("运行优先")
   })
 })

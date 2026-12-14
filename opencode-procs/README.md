@@ -1,16 +1,18 @@
 # opencode-procs
 
-OpenCode **V2** TUI 插件，提供 `/procs`（别名 `/ps`）会话进程面板：一屏宫格展示最近 3 天内活跃的顶层会话，**跨工作目录汇总**（本机能看到的 OpenCode 会话都会出现在同一个面板里）。
+OpenCode **V2** TUI 插件，提供 `/procs`（别名 `/ps`）会话面板：**htop 风格单行列表**，一屏展示最近 3 天内活跃的顶层会话，**跨工作目录汇总**（本机能看到的 OpenCode 会话都在同一个列表里）。
 
-每个会话一张卡片，显示：
+每行显示：
 
-- **忙/闲闪烁灯**：蓝色 = 正在跑，绿色 = 空闲（450ms 交替）
+- **忙/闲指示灯**：蓝色闪烁 = 正在跑，暗绿色常亮 = 空闲
+- 会话标题（中文按 2 列宽截断，列对齐不会错位）
 - 目录标签（当前目录显示「本目录」，其他目录显示项目名或路径尾部）
-- 创建时间 → 最近活动时间
-- 轮次，以及上下文占用 `已用/上限 百分比`（≥60% 变黄，≥80% 变红）
-- 最近一条用户提问
+- 轮次
+- 上下文占用条 + 百分比（≥60% 变黄，≥80% 变红）
+- 相对更新时间（刚刚 / 5m / 3h / 2d / 12-11）
+- 标记：`★` 当前会话、`▣` 已开标签
 
-面板内可直接跳转会话、中断正在跑的会话、关闭标签页，不用来回切 tab。会话多到一屏放不下时，鼠标滚轮（或 `↑↓` / `jk`）按行移动选中项，视口自动跟随滚动。其他目录里正在跑的会话也能直接中断。
+底部固定显示选中会话的完整目录、模型、上下文明细和最近一条提问，不用跳进会话就能确认目标。按目录排序时会插入分组标题；筛选条件会以 chip 形式显示在顶部。
 
 ## 安装
 
@@ -68,14 +70,21 @@ opencode plugin add -g /path/to/tool/opencode-procs
 
 | 按键 | 行为 |
 | --- | --- |
-| `↑` / `↓`，`k` / `j` | 上 / 下一行（按列数跨格） |
-| `←` / `→`，`h` / `l` | 左 / 右移动一格 |
+| `↑` / `↓`，`k` / `j` | 上 / 下移动一行 |
+| `Ctrl+U` / `Ctrl+D` | 向上 / 向下翻一屏 |
 | `Enter` | 跳到选中会话（有标签则聚焦，否则导航过去） |
 | `i` | 中断正在跑的会话（5s 超时） |
-| `x` | 关闭该会话标签（仅当开在当前窗口） |
+| `x` | 关闭该会话标签；第一次按进入确认，再按一次才关闭 |
+| `/` | 搜索标题 / 目录（`Enter` 应用，`Esc` 取消） |
+| `s` | 切换排序：更新时间 → 创建时间 → 目录 → 运行优先 |
+| `f` | 只看正在运行的会话 |
+| `d` | 只看本目录 |
+| `a` | 清除搜索和筛选 |
 | `r` | 立即刷新 |
-| `q` / `Esc` | 关闭面板 |
-| 鼠标 | 单击选中，再点一次跳转；滚轮上下跨行移动选中 |
+| `b` / `q` / `Esc` | 返回上一级（关闭面板） |
+| 鼠标 | 单击选中，再点一次跳转；滚轮上下移动选中 |
+
+排序、筛选和滚动位置会在面板关闭后保留，重新打开 `/ps` 回到上次的位置。
 
 ## 兼容性
 
@@ -98,7 +107,8 @@ opencode plugin add -g /path/to/tool/opencode-procs
 - 只展示**顶层会话**（不含 subagent）、**未归档**、且 **3 天内**有更新；目前这是固定策略，尚不可配置。
 - 跨目录列表按“创建时间倒序”取最近 500 个会话再过滤，理论上创建很早但当天仍在更新的会话可能落在窗口外；
   点 `r` 可立即刷新。最多展示 200 个会话；超出后请先归档。
-- 卡片统计只按当前可见的一页计算，滚动时才补算；消息按需同步（最近一页），所以「轮次」是已同步窗口内的计数，不是全量历史；上下文占用取最近一次 assistant 的 token，不受影响。
+- 轮次和最近提问按当前同步到的消息窗口计算，滚动时才补算；上下文占用取最近一次 assistant 的 token，不受影响。
+- 搜索只匹配标题 / 目录 / 项目名，不搜索消息内容。
 - 界面文案目前为中文，未做 i18n。
 
 ## 开发
@@ -113,9 +123,11 @@ bun test      # logic.test.ts 为纯函数单测，无需安装依赖
 
 ## English
 
-An OpenCode V2 TUI plugin that adds `/procs` (alias `/ps`): a grid board of active top-level sessions from the
-last three days **across all working directories**, with blinking busy/idle indicators, turn count, context usage,
-and the latest user question. Jump to a session, interrupt a running one, or close its tab without leaving the keyboard.
+An OpenCode V2 TUI plugin that adds `/procs` (alias `/ps`): an htop-style single-line session list for active
+top-level sessions from the last three days **across all working directories**, with blinking busy indicators,
+turn count, context usage bars, relative timestamps, directory grouping, search, filters and sort modes.
+Jump to a session, interrupt a running one, or close its tab without leaving the keyboard; `Esc` returns to the
+previous screen.
 
 Install by copying this directory into `~/.config/opencode/plugins/oc-processes` and restarting OpenCode,
 or point `plugins` in `opencode.json(c)` at this directory.

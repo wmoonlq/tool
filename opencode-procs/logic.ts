@@ -72,6 +72,110 @@ export function truncate(value: string, max: number): string {
   return `${chars.slice(0, max - 1).join("")}…`
 }
 
+/** 单个码点在终端里的显示宽度（中日韩 / emoji 占 2 列）。 */
+export function charWidth(code: number): number {
+  if (!Number.isFinite(code) || code <= 0) return 0
+  if (code < 32 || (code >= 0x7f && code < 0xa0)) return 0
+  if (
+    (code >= 0x1100 && code <= 0x115f) ||
+    (code >= 0x2e80 && code <= 0x303e) ||
+    (code >= 0x3041 && code <= 0x33ff) ||
+    (code >= 0x3400 && code <= 0x4dbf) ||
+    (code >= 0x4e00 && code <= 0x9fff) ||
+    (code >= 0xa000 && code <= 0xa4cf) ||
+    (code >= 0xa960 && code <= 0xa97f) ||
+    (code >= 0xac00 && code <= 0xd7a3) ||
+    (code >= 0xf900 && code <= 0xfaff) ||
+    (code >= 0xfe10 && code <= 0xfe19) ||
+    (code >= 0xfe30 && code <= 0xfe6f) ||
+    (code >= 0xff00 && code <= 0xff60) ||
+    (code >= 0xffe0 && code <= 0xffe6) ||
+    (code >= 0x1f300 && code <= 0x1f64f) ||
+    (code >= 0x1f900 && code <= 0x1f9ff) ||
+    (code >= 0x20000 && code <= 0x3fffd)
+  ) {
+    return 2
+  }
+  return 1
+}
+
+/** 字符串在终端里的显示宽度，中文按 2 列算。 */
+export function textWidth(value: string): number {
+  let width = 0
+  for (const char of value) width += charWidth(char.codePointAt(0) ?? 0)
+  return width
+}
+
+/** 按显示宽度截断（不是码点数），超出时补一个省略号。 */
+export function truncateWidth(value: string, max: number): string {
+  const text = value.replace(/\s+/g, " ").trim()
+  if (max <= 0) return ""
+  if (textWidth(text) <= max) return text
+  if (max <= 1) return max === 1 ? "…" : ""
+  let width = 0
+  let result = ""
+  for (const char of text) {
+    const next = charWidth(char.codePointAt(0) ?? 0)
+    if (width + next > max - 1) break
+    result += char
+    width += next
+  }
+  return `${result}…`
+}
+
+/** 用空格补到指定显示宽度（右侧补）。 */
+export function padEndWidth(value: string, width: number): string {
+  const pad = width - textWidth(value)
+  return pad > 0 ? value + " ".repeat(pad) : value
+}
+
+/** 用空格补到指定显示宽度（左侧补，适合数字右对齐）。 */
+export function padStartWidth(value: string, width: number): string {
+  const pad = width - textWidth(value)
+  return pad > 0 ? " ".repeat(pad) + value : value
+}
+
+/** 相对时间：刚刚 / 5m / 3h / 2d / 12-11。 */
+export function relativeTime(ms: number, now: number): string {
+  if (!ms) return "-"
+  const diff = Math.max(0, now - ms)
+  if (diff < 60_000) return "刚刚"
+  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)}m`
+  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)}h`
+  if (diff < 7 * 86_400_000) return `${Math.floor(diff / 86_400_000)}d`
+  const date = new Date(ms)
+  const pad = (value: number) => String(value).padStart(2, "0")
+  return `${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+}
+
+/** 上下文占用条：filled / empty 两段，宽度固定。 */
+export function contextBar(pct: number, width: number): { readonly bar: string; readonly filled: number } {
+  const safeWidth = Math.max(1, Math.floor(width))
+  const safePct = Math.max(0, Math.min(MAX_PCT, pct))
+  const filled = Math.max(0, Math.min(safeWidth, Math.round((safePct / 100) * safeWidth)))
+  return { bar: "█".repeat(filled) + "░".repeat(safeWidth - filled), filled }
+}
+
+export type SortKey = "updated" | "created" | "dir" | "status"
+
+export const SORT_CYCLE: readonly SortKey[] = ["updated", "created", "dir", "status"]
+
+const SORT_LABELS: Record<SortKey, string> = {
+  updated: "更新时间",
+  created: "创建时间",
+  dir: "目录",
+  status: "运行优先",
+}
+
+export function sortLabel(key: SortKey): string {
+  return SORT_LABELS[key]
+}
+
+export function nextSort(key: SortKey): SortKey {
+  const index = SORT_CYCLE.indexOf(key)
+  return SORT_CYCLE[(index + 1) % SORT_CYCLE.length]!
+}
+
 export function formatTokens(value: number): string {
   if (!value || value < 0) return "0"
   if (value < 1000) return String(Math.round(value))
