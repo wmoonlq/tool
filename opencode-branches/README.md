@@ -39,7 +39,7 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
 | `/branches`（别名 `/branch`） | 打开 **TUI 分支路线面板**：当前项目的主线 / 旁路 / 轻旁路树。`↑↓` / `jk` 选择，`Enter`（或点击已选行）**切换到该真实会话**；`n` 输入问题开**轻旁路**（新建独立会话并自动发送问题、跳转过去）；`o` 启动/打开 Web 图形页面；`r` 刷新；`Esc` / `q` 关闭。在首页/无会话时执行会自动回退为打开 Web 页面。 |
 | `/branchline` | 启动本地 Branchline 服务（若没在跑）并直接在默认浏览器打开 Web 图形页面。 |
 
-- TUI 面板只在打开期间刷新（约每 2.5 秒拉一次会话列表与运行状态，关闭即停）；切换会话走 TUI 原生 tabs/router，**不新建会话、不改上下文**。
+- TUI 面板只在打开期间刷新（每 5 秒拉一次最近 500 条会话与运行状态，关闭即停；数据没变时不触发重绘，时间文案每 30 秒更新）；切换会话走 TUI 原生 tabs/router，**不新建会话、不改上下文**。
 - `n` 创建的轻旁路**不携带历史**，适合自包含问题（如“解释一下 RRF 是什么”）；需要基于上下文、划词开旁路、深旁路或「带回主分支」时，按 `o` 用 Web 图形页面（与 TUI 共享同一批真实会话）。
 - 插件无第三方运行时依赖（`@opencode/plugin` 等由 OpenCode 运行时提供）；也可手动把整个 `opencode-branches` 目录复制到 `~/.config/opencode/plugins/opencode-branches`（需含 `index.ts`、`tui.tsx`、`logic.ts`、`web.ts`、`package.json`、`start.cmd`、`start.sh`、`branchline-server.mjs`、`public/`）。
 
@@ -161,6 +161,7 @@ start.cmd --demo
 - **渲染优化**：每条消息按内容签名缓存 HTML；Markdown 只解析文本块，思考/工具调用按纯文本折叠；流式更新只重绘变化消息。
 - **锚点懒加载**：分叉点文案（`在「…」之前分叉`）按需调用单条消息接口并缓存，失败自动退回标题文案。
 - **有界缓存**：消息 HTML 缓存超过阈值自动清空；切换会话时释放；分叉锚点缓存按 session/消息键保存。
+- **TUI 面板按需且去重**：TUI 插件加载时零请求、零定时器；`/branches` 仅在面板打开期间每 5 秒拉一次 500 条会话（≈245KB / ≈27ms）与 active（≈62B / ≈0.5ms），关闭即停。列表与运行状态做签名比较，结果未变时不写 signal、不触发重绘；时间文案由独立的 30 秒时钟更新。Web 服务只在按 `o` / `/branchline` 时按需拉起。
 
 ### 本机冒烟实测（2026-12-24）
 
@@ -221,7 +222,7 @@ opencode-branches/
 ```
 
 ```bash
-bun test        # 39 个用例，覆盖分支树/轻旁路/消息合并/Markdown 安全渲染/TUI 逻辑等
+bun test        # 40 个用例，覆盖分支树/轻旁路/消息合并/Markdown 安全渲染/TUI 逻辑等
 ```
 
 CI：`.github/workflows/opencode-branches-test.yml`（push/PR 改到 `opencode-branches/**` 时跑 `bun test` + 脚本语法/TSX 构建检查）。

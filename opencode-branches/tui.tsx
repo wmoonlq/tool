@@ -3,6 +3,7 @@ import type { Context, PanelInput } from "@opencode/plugin/tui/context"
 import { ErrorBoundary, Index, Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js"
 import { ensureBranchlineWeb } from "./web"
 import {
+  branchSessionsSignature,
   buildBranchRows,
   lightMetadata,
   newLightTitle,
@@ -19,7 +20,9 @@ import {
 } from "./logic"
 
 const PANEL = "opencode-branches.tree"
-const REFRESH_MS = 2500
+// 面板打开期间只做低频刷新；列表未变化时不触发任何 signal 更新（避免 TUI 重绘）。
+const REFRESH_MS = 5000
+const CLOCK_MS = 30_000
 const COLORS = {
   main: "#4FD1C5",
   side: "#F0B06B",
@@ -59,7 +62,7 @@ function BranchPanel(props: { readonly panel: PanelInput }) {
   const [sessions, setSessions] = createSignal<readonly BranchSession[]>([])
   const [active, setActive] = createSignal<ReadonlySet<string>>(new Set())
   const [loaded, setLoaded] = createSignal(false)
-  const [loading, setLoading] = createSignal(false)
+  const [loading, setLoading] = createSignal(true)
   const [error, setError] = createSignal("")
   const [busy, setBusy] = createSignal(false)
   const [selectedId, setSelectedId] = createSignal<string | undefined>(view.selectedId)
@@ -67,9 +70,12 @@ function BranchPanel(props: { readonly panel: PanelInput }) {
   const [hoverId, setHoverId] = createSignal<string | undefined>()
   const [asking, setAsking] = createSignal(false)
   const [question, setQuestion] = createSignal("")
+  const [now, setNow] = createSignal(Date.now())
 
   let inflight = false
   let queued = false
+  let lastListSig = ""
+  let lastActiveSig = ""
 
   const currentId = () => props.panel.sessionID ?? ""
 
@@ -80,7 +86,6 @@ function BranchPanel(props: { readonly panel: PanelInput }) {
       return
     }
     inflight = true
-    setLoading(true)
     Promise.resolve()
       .then(() => context.client.session.list({ limit: 500, order: "desc" }))
       .then((page) => {
@@ -106,8 +111,16 @@ function BranchPanel(props: { readonly panel: PanelInput }) {
         for (const [id, value] of Object.entries(act ?? {})) {
           if ((value as { readonly type?: string } | undefined)?.type === "running") running.add(id)
         }
-        setSessions(next)
-        setActive(running)
+        const listSig = branchSessionsSignature(next)
+        if (listSig !== lastListSig) {
+          lastListSig = listSig
+          setSessions(next)
+        }
+        const activeSig = [...running].sort().join("\u0001")
+        if (activeSig !== lastActiveSig) {
+          lastActiveSig = activeSig
+          setActive(running)
+        }
         setError("")
         setLoaded(true)
       })
@@ -128,6 +141,7 @@ function BranchPanel(props: { readonly panel: PanelInput }) {
 
   load()
   const timer = setInterval(load, REFRESH_MS)
+  const clockTimer = setInterval(() => setNow(Date.now()), CLOCK_MS)
 
   const rows = createMemo<readonly BranchRow[]>(() => buildBranchRows(sessions(), currentId()))
 
@@ -185,7 +199,7 @@ function BranchPanel(props: { readonly panel: PanelInput }) {
     if (directoryLabel()) parts.push(directoryLabel())
     parts.push(`${rows().length} 个节点`)
     if (busy()) parts.push("创建中…")
-    else if (loading()) parts.push("刷新中")
+    else if (loading()) parts.push("加载中…")
     return parts.join(" · ")
   }
 
@@ -195,11 +209,11 @@ function BranchPanel(props: { readonly panel: PanelInput }) {
   }
 
   const detailLine = () => {
-    if (error()) return `刷新失败：${error()} · r 重试 · o 打开网页版`
+    if (error() && rows().length === 0) return `刷新失败：${error()} · r 重试 · o 打开网页版`
     const row = selectedRow()
     if (!row) return loaded() ? "当前项目没有可展示的分支 · o 打开网页版" : "加载分支路线…"
     const session = row.session
-    const age = relativeTime(session.time?.updated ?? session.time?.created, Date.now())
+    const age = relativeTime(session.time?.updated ?? session.time?.created, now())
     const running = active().has(session.id) ? " · 运行中" : ""
     const depth = row.depth > 1 ? ` · 第${row.depth}层` : ""
     return `${rowKindLabel(row)}${depth} · ${sessionTitle(session)}${running} · ${row.anchor} · 更新 ${age}`
@@ -388,6 +402,7 @@ function BranchPanel(props: { readonly panel: PanelInput }) {
   onCleanup(() => {
     disposed = true
     clearInterval(timer)
+    clearInterval(clockTimer)
     if (typeof offKeymap === "function") offKeymap()
   })
 
@@ -443,7 +458,7 @@ function BranchPanel(props: { readonly panel: PanelInput }) {
               const selected = () => row().session.id === selectedRowId()
               const hovered = () => hoverId() === row().session.id
               const running = () => active().has(row().session.id)
-              const age = () => relativeTime(row().session.time?.updated ?? row().session.time?.created, Date.now())
+              const age = () => relativeTime(row().session.time?.updated ?? row().session.time?.created, now())
               return (
                 <box
                   flexDirection="row"

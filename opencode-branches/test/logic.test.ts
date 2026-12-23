@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import {
   branchParentId,
+  branchSessionsSignature,
   buildBranchRows,
   buildForest,
   lightMeta,
@@ -162,5 +163,23 @@ describe("轻旁路 metadata", () => {
     expect(newLightTitle("a".repeat(50))).toBe("旁路 · " + "a".repeat(20) + "…")
     const meta = lightMetadata("ses_parent", "  RRF   fusions  ")
     expect(meta).toEqual({ branchline: { v: 1, parent: "ses_parent", quote: "RRF fusions" } })
+  })
+
+  test("branchSessionsSignature 只在树显示相关字段变化时改变", () => {
+    const base = [
+      s("root", { title: "主线", location: { directory: "C:/p" } }),
+      s("fork", { fork: { sessionID: "root", boundary: { type: "through", messageID: "m1" } } }),
+    ]
+    const sig = branchSessionsSignature(base)
+    expect(branchSessionsSignature([...base])).toBe(sig)
+    const renamed = [s("root", { title: "改名", location: { directory: "C:/p" } }), base[1]!]
+    expect(branchSessionsSignature(renamed)).not.toBe(sig)
+    const moved = [s("root", { title: "主线", location: { directory: "C:/p" } }), s("fork", { fork: { sessionID: "root", boundary: { type: "before", messageID: "m1" } } })]
+    expect(branchSessionsSignature(moved)).not.toBe(sig)
+    const light = [s("root", { title: "主线", location: { directory: "C:/p" } }), s("l", { metadata: { branchline: { parent: "root", quote: "RRF" } } })]
+    expect(branchSessionsSignature(light)).not.toBe(branchSessionsSignature([s("root", { title: "主线", location: { directory: "C:/p" } })]))
+    // 与树显示无关的字段（如 cost）变化不触发重绘
+    const withCost = [{ ...base[0]!, cost: 1 }, base[1]!]
+    expect(branchSessionsSignature(withCost)).toBe(sig)
   })
 })

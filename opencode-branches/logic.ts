@@ -194,6 +194,28 @@ export function lightMetadata(parentId: string, quote = ""): { readonly branchli
   return { branchline: { v: 1, parent: parentId, quote: snippet(quote, 200) } }
 }
 
+/** 列表内容签名：轮询结果未变化时跳过 signal 更新，避免 TUI 无意义重绘。 */
+export function branchSessionsSignature(sessions: readonly BranchSession[]): string {
+  return sessions
+    .map((session) =>
+      [
+        session.id,
+        session.projectID ?? "",
+        session.title ?? "",
+        session.time?.created ?? "",
+        session.time?.updated ?? "",
+        session.fork?.sessionID ?? "",
+        session.fork?.boundary?.type ?? "",
+        session.fork?.boundary?.messageID ?? "",
+        session.parentID ?? "",
+        session.metadata?.branchline?.parent ?? "",
+        session.metadata?.branchline?.quote ?? "",
+        session.location?.directory ?? "",
+      ].join("\u0001"),
+    )
+    .join("\u0002")
+}
+
 // ---------- 终端显示宽度（中日韩 / emoji 占 2 列） ----------
 
 export function charWidth(code: number): number {
