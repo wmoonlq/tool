@@ -130,7 +130,7 @@ function createLiveClient() {
         const json = await res.json().catch(() => null)
         return json || { ok: false, error: "本地服务返回异常" }
       } catch {
-        return { ok: false, error: "无法连接本地 Branchline 服务，请确认 server.mjs 还在运行。" }
+        return { ok: false, error: "无法连接本地 Branchline 服务，请确认 branchline-server.mjs 还在运行。" }
       }
     },
 

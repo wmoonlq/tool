@@ -23,6 +23,9 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
-      # test/core.test.mjs only imports bun:test and ../public/core.js; no install needed.
+      # Tests only import bun:test plus local TS/JS modules; no install needed.
       - run: bun test
       - run: node --check server.mjs && node --check public/app.js && node --check public/core.js && node --check public/demo.js
+      - run: bun build tui.tsx --target=bun --external '@opencode/*' --external 'solid-js' --external 'solid-js/*' --external '@opentui/*' --outfile /tmp/opencode-branches-tui.js
+      - run: bun build index.ts --target=bun --external '@opencode/*' --outfile /tmp/opencode-branches-index.js
+      - run: bun build web.ts --target=node --outfile /tmp/opencode-branches-web.js

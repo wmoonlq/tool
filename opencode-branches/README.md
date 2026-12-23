@@ -1,6 +1,6 @@
 # opencode-branches（Branchline）
 
-OpenCode **V2** 分支路线可视化页面：把会话的 fork 关系画成一棵树，分清**主分支**与**旁路分支**，点击节点切换，在旁路里追问不会污染主分支上下文。独立运行、零依赖、开箱即用，**不修改 OpenCode 配置，也不是 TUI 插件**（不占用 OpenCode 终端进程）。
+OpenCode **V2** 分支路线可视化：既提供 OpenCode 内直接可用的命令（TUI 插件 `/branches`、`/branchline`），也提供独立的 Web 图形页面（`start.cmd`）。把会话的 fork 关系画成一棵树，分清**主分支**与**旁路分支**，点击/回车切换，在旁路里追问不会污染主分支上下文；零依赖、开箱即用，不修改 `opencode.json`。
 
 ![总览](docs/overview.png)
 
@@ -23,7 +23,31 @@ Branchline 把这条链路补全：
 
 要求：**OpenCode V2 正在运行**（验证于 v2.1.1；`opencode` 或 `opencode serve`），以及 **Node.js 18+ 或 Bun**（二选一，无需 `npm install`）。
 
-### Windows 一键启动
+### 方式 A：OpenCode 内直接用的命令（TUI 插件，推荐）
+
+安装一次（把插件复制到 `~/.config/opencode/plugins/opencode-branches`）：
+
+```powershell
+cd opencode-branches
+powershell -ExecutionPolicy Bypass -File .\install.ps1
+```
+
+然后**手动重启 OpenCode**。在任意会话里：
+
+| 命令 | 作用 |
+|---|---|
+| `/branches`（别名 `/branch`） | 打开 **TUI 分支路线面板**：当前项目的主线 / 旁路 / 轻旁路树。`↑↓` / `jk` 选择，`Enter`（或点击已选行）**切换到该真实会话**；`n` 输入问题开**轻旁路**（新建独立会话并自动发送问题、跳转过去）；`o` 启动/打开 Web 图形页面；`r` 刷新；`Esc` / `q` 关闭。在首页/无会话时执行会自动回退为打开 Web 页面。 |
+| `/branchline` | 启动本地 Branchline 服务（若没在跑）并直接在默认浏览器打开 Web 图形页面。 |
+
+- TUI 面板只在打开期间刷新（约每 2.5 秒拉一次会话列表与运行状态，关闭即停）；切换会话走 TUI 原生 tabs/router，**不新建会话、不改上下文**。
+- `n` 创建的轻旁路**不携带历史**，适合自包含问题（如“解释一下 RRF 是什么”）；需要基于上下文、划词开旁路、深旁路或「带回主分支」时，按 `o` 用 Web 图形页面（与 TUI 共享同一批真实会话）。
+- 插件无第三方运行时依赖（`@opencode/plugin` 等由 OpenCode 运行时提供）；也可手动把整个 `opencode-branches` 目录复制到 `~/.config/opencode/plugins/opencode-branches`（需含 `index.ts`、`tui.tsx`、`logic.ts`、`web.ts`、`package.json`、`start.cmd`、`start.sh`、`branchline-server.mjs`、`public/`）。
+
+### 方式 B：独立 Web 图形页面（零依赖）
+
+要求：**OpenCode V2 正在运行**（验证于 v2.1.1；`opencode` 或 `opencode serve`），以及 **Node.js 18+ 或 Bun**（二选一，无需 `npm install`）。
+
+#### Windows 一键启动
 
 双击：
 
@@ -46,13 +70,13 @@ cd opencode-branches
 .\start.cmd --demo            # 演示模式：内置假数据，不需要 OpenCode
 .\start.cmd --no-open         # 不自动开浏览器
 .\start.cmd --port 4318       # 指定端口（默认 4318，被占用时会自动尝试下一个）
-node server.mjs --help        # 查看全部参数
+node branchline-server.mjs --help        # 查看全部参数
 ```
 
 macOS / Linux / 手动：
 
 ```bash
-node server.mjs --no-open      # 或 bun server.mjs --no-open
+node branchline-server.mjs --no-open      # 或 bun branchline-server.mjs --no-open
 # 打开 http://127.0.0.1:4318/
 ```
 
@@ -64,7 +88,7 @@ node server.mjs --no-open      # 或 bun server.mjs --no-open
 ```bash
 OPENCODE_SERVER_URL=http://127.0.0.1:4096 \
 OPENCODE_SERVER_PASSWORD=xxx \
-node server.mjs
+node branchline-server.mjs
 ```
 
 其它环境变量：`OPENCODE_SERVICE_FILE`、`OPENCODE_SERVER_USERNAME`、`PORT`、`HOST`、`NO_OPEN=1`。
@@ -105,7 +129,7 @@ start.cmd --demo
 ### 数据流
 
 ```
-浏览器页面  ──▶  本机 Node/Bun 服务 server.mjs  ──▶  OpenCode 后台服务
+浏览器页面  ──▶  本机 Node/Bun 服务 branchline-server.mjs  ──▶  OpenCode 后台服务
 (public/*)       静态文件 + /oc/api/* 反向代理          (service.json 地址+密码)
 ```
 
@@ -140,7 +164,7 @@ start.cmd --demo
 
 ### 本机冒烟实测（2026-12-24）
 
-环境：Windows 11、OpenCode v2.1.1 后台服务、`opencode.db` ≈ 6.9GB、1199 个会话、Node v22.20、Bun 1.4.2、Chromium headless（Playwright）。数据来自 `server.mjs` + 真实 OpenCode API 的冒烟脚本；模型耗时受网络/供应商波动影响。
+环境：Windows 11、OpenCode v2.1.1 后台服务、`opencode.db` ≈ 6.9GB、1199 个会话、Node v22.20、Bun 1.4.2、Chromium headless（Playwright）。数据来自 `branchline-server.mjs` + 真实 OpenCode API 的冒烟脚本；模型耗时受网络/供应商波动影响。
 
 | 测试项 | 实测 |
 |---|---|
@@ -168,13 +192,19 @@ start.cmd --demo
 - **权限审批**：本页没有权限弹窗。如果你的 OpenCode 配置了需要逐次询问的工具权限（默认可能为 ask），在旁路中触发需要审批的工具调用时会在 OpenCode 中等待——请到 OpenCode 原生界面处理，或把权限配置为 allow（本机配置为 `permission: {"*": "allow"}`，所以冒烟测试无需审批）。
 - 深旁路复制完整历史，长会话首轮更慢且更贵；请优先用轻旁路查术语，需要完整上文再选深旁路。
 - 没有删除/归档分支的界面按钮（避免误删）；需要时可在 OpenCode 或 API 中处理。
-- 这是独立页面，不会改变终端里 OpenCode TUI 当前选中的会话（见上文「切换的边界」）。
+- Web 图形页面是独立页面，不会改变 OpenCode TUI 当前选中的会话；要**直接在 TUI 里切换**请用 TUI 插件的 `/branches` 面板。
+- TUI 面板只展示当前会话所在项目的分支树；划词、深旁路、带回主分支等完整交互在 Web 图形页面（面板按 `o` 打开）。TUI 面板与 `/branchline` 打开浏览器依赖本机 `cmd start` / `open` / `xdg-open`。
 
 ## 开发与测试
 
 ```
 opencode-branches/
-  server.mjs          本地零依赖服务：静态文件 + OpenCode API 反向代理 + /healthz
+  index.ts            TUI 插件的 server 入口（让 OpenCode 加载包）
+  tui.tsx             TUI 插件：/branches 分支面板、/branchline 打开网页版、/branch 别名
+  logic.ts            TUI 侧纯函数：分支树行、宽度处理、轻旁路 metadata
+  web.ts              TUI 调用的本地 Web 启动器（检测/启动 start.cmd + 打开浏览器）
+  install.ps1         一键安装到 ~/.config/opencode/plugins/opencode-branches
+  branchline-server.mjs          本地零依赖服务：静态文件 + OpenCode API 反向代理 + /healthz
   public/
     index.html        页面结构
     style.css         界面样式（暖色浅色主题）
@@ -182,22 +212,25 @@ opencode-branches/
     core.js           纯函数核心：树构建、消息合并、Markdown 安全渲染、格式化
     demo.js           演示模式内存客户端 + 假数据
     favicon.svg
-  test/core.test.mjs  纯函数单测（bun:test，无需安装依赖）
+  test/
+    core.test.mjs     Web 纯函数单测
+    logic.test.ts     TUI 分支树 / 宽度单测
+    web.test.ts       TUI 本地 Web 启动器参数单测
   docs/*.png          README 截图
   start.cmd / start.sh
 ```
 
 ```bash
-bun test        # 21 个用例，覆盖树构建/轻旁路/消息合并/Markdown 安全渲染等
+bun test        # 39 个用例，覆盖分支树/轻旁路/消息合并/Markdown 安全渲染/TUI 逻辑等
 ```
 
-CI：`.github/workflows/opencode-branches-test.yml`（push/PR 改到 `opencode-branches/**` 时跑 `bun test`）。
+CI：`.github/workflows/opencode-branches-test.yml`（push/PR 改到 `opencode-branches/**` 时跑 `bun test` + 脚本语法/TSX 构建检查）。
 
-无运行时第三方依赖；`bun install` / `npm install` 都不需要。发布/分发只需复制 `opencode-branches` 目录。
+独立 Web 页面零运行时第三方依赖；TUI 插件使用 OpenCode 运行时自带的 `@opencode/plugin`、`solid-js`、`@opentui/*`，不需要 `npm install`。发布/分发只需复制 `opencode-branches` 目录，或运行 `install.ps1`。
 
 ## English
 
-An OpenCode V2 branch-map web page (zero-dependency local Node/Bun server + static frontend). It visualises native `fork` sessions as a tree and adds **light branches** (`POST /api/session` with `metadata.branchline`) that only carry a quoted snippet for quick side questions. Click any node to switch to that real session, send follow-up prompts, and bring a branch's answer back into the main branch's composer (as a draft, never auto-sent). Includes a `--demo` mode with built-in fake data. Requires OpenCode V2 (verified with v2.1.1) running locally; reads `~/.local/state/opencode/service.json` automatically. Run `start.cmd` (Windows) or `node server.mjs`.
+An OpenCode V2 branch-map toolkit in one package: a **TUI plugin** (`/branches`, alias `/branch`, to view the main / side / light-branch tree, switch to any real session natively, create a light branch with a typed question, and open the web map; `/branchline` opens the browser UI) plus a **zero-dependency standalone web UI** (`branchline-server.mjs` + `public/`). It visualises native `fork` sessions and adds **light branches** (`metadata.branchline`) that do not copy full history, supports click/Enter switching, quoted selection popovers, bringing a branch's answer back as a main-branch draft, loading older messages, and a `--demo` mode with built-in fake data. Requires OpenCode V2 (verified with v2.1.1). Install the TUI plugin with `install.ps1` and restart OpenCode, or run `start.cmd` (Windows) / `node branchline-server.mjs` for the web UI.
 
 ## License
 

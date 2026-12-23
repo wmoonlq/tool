@@ -1,7 +1,7 @@
 {
   "name": "opencode-branches",
-  "version": "0.1.0",
-  "description": "Branchline — OpenCode V2 会话分支路线可视化：把 fork 画成树，点击切换主分支/旁路，旁路追问不污染主线上下文。独立 Web 页面，零依赖、开箱即用。",
+  "version": "0.2.0",
+  "description": "Branchline — OpenCode V2 分支路线可视化：TUI 插件 /branches（分支树、切换会话、轻旁路提问、打开网页版）+ 零依赖本地 Web 图形页面（轻/深旁路、点击切换、带回主分支）。",
   "type": "module",
   "license": "MIT",
   "repository": {
@@ -14,28 +14,50 @@
     "url": "https://github.com/wmoonlq/tool/issues"
   },
   "bin": {
-    "opencode-branches": "./server.mjs"
+    "opencode-branches": "./branchline-server.mjs"
+  },
+  "exports": {
+    ".": "./index.ts",
+    "./server": "./index.ts",
+    "./tui": "./tui.tsx"
   },
   "files": [
-    "server.mjs",
+    "index.ts",
+    "tui.tsx",
+    "logic.ts",
+    "web.ts",
+    "tsconfig.json",
     "public",
+    "branchline-server.mjs",
     "start.cmd",
     "start.sh",
+    "install.ps1",
     "README.md",
     "LICENSE"
   ],
   "scripts": {
-    "start": "node server.mjs",
-    "start:bun": "bun server.mjs",
-    "start:demo": "node server.mjs --demo",
+    "start": "node branchline-server.mjs",
+    "start:bun": "bun branchline-server.mjs",
+    "start:demo": "node branchline-server.mjs --demo",
     "test": "bun test"
   },
+  "dependencies": {
+    "@opencode/plugin": "latest"
+  },
+  "peerDependencies": {
+    "@opentui/core": ">=0.8.0",
+    "@opentui/solid": ">=0.8.0",
+    "solid-js": ">=1.9.0"
+  },
   "engines": {
-    "node": ">=18"
+    "node": ">=18",
+    "opencode": ">=2.1.1"
   },
   "keywords": [
     "opencode",
+    "opencode-plugin",
     "opencode-v2",
+    "tui",
     "branches",
     "fork",
     "session-tree",

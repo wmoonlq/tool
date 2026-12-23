@@ -6,7 +6,7 @@
  *   - 托管 public/ 下的静态页面
  *   - 把 /oc/api/* 反向代理到本机 OpenCode 后台服务（自动读取 service.json 的地址与密码）
  *
- * 可用 Node.js 18+ 或 Bun 运行：node server.mjs / bun server.mjs
+ * 可用 Node.js 18+ 或 Bun 运行：node branchline-server.mjs / bun branchline-server.mjs
  */
 import http from "node:http"
 import fs from "node:fs"
@@ -427,7 +427,7 @@ function printHelp() {
   console.log(`Branchline v${VERSION} — OpenCode 分支路线可视化
 
 用法:
-  node server.mjs [选项]          # 或 bun server.mjs
+  node branchline-server.mjs [选项]          # 或 bun branchline-server.mjs
 
 选项:
   -p, --port <n>    监听端口（默认 ${DEFAULT_PORT}；被占用且未显式指定时自动换下一个）

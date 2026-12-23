@@ -12,9 +12,9 @@ pause
 exit /b 1
 
 :usebun
-bun server.mjs %*
+bun branchline-server.mjs %*
 exit /b %errorlevel%
 
 :usenode
-node server.mjs %*
+node branchline-server.mjs %*
 exit /b %errorlevel%
