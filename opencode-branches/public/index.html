@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light" />
+    <title>Branchline · OpenCode 分支路线</title>
+    <meta
+      name="description"
+      content="Branchline 把 OpenCode 的会话 fork 画成分支路线图：分清主分支与旁路，点击切换，旁路追问不污染主线上下文。"
+    />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <!-- 启动加载 -->
+    <div id="loading" class="boot-screen" role="status" aria-live="polite">
+      <div class="boot-brand">
+        <span class="brand-mark brand-mark-lg" aria-hidden="true">
+          <svg viewBox="0 0 40 40" fill="none">
+            <path d="M12 7v26" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" class="mark-main" />
+            <path d="M12 15c0 6.5 8 5.5 13 10.5" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" class="mark-side" />
+            <circle cx="12" cy="7" r="3.2" fill="currentColor" class="mark-main" />
+            <circle cx="12" cy="33" r="3.2" fill="currentColor" class="mark-main" />
+            <circle cx="27" cy="27.5" r="3.2" fill="currentColor" class="mark-side" />
+          </svg>
+        </span>
+        <div class="boot-title">
+          <strong>Branchline</strong>
+          <span>OpenCode 分支路线</span>
+        </div>
+      </div>
+      <div class="boot-status">
+        <span class="spinner" aria-hidden="true"></span>
+        <span id="loading-text">正在连接 OpenCode 后台服务…</span>
+      </div>
+    </div>
+
+    <!-- 离线 / 错误 -->
+    <div id="offline" class="boot-screen hidden">
+      <div class="offline-card">
+        <span class="brand-mark brand-mark-lg" aria-hidden="true">
+          <svg viewBox="0 0 40 40" fill="none">
+            <path d="M12 7v26" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" class="mark-main" />
+            <path d="M12 15c0 6.5 8 5.5 13 10.5" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" class="mark-side" />
+            <circle cx="12" cy="7" r="3.2" fill="currentColor" class="mark-main" />
+            <circle cx="12" cy="33" r="3.2" fill="currentColor" class="mark-main" />
+            <circle cx="27" cy="27.5" r="3.2" fill="currentColor" class="mark-side" />
+          </svg>
+        </span>
+        <div class="offline-heading">
+          <h1>连接不上 OpenCode</h1>
+          <p id="offline-message">没有找到本机正在运行的 OpenCode 后台服务。</p>
+        </div>
+        <ol class="offline-steps">
+          <li>先在终端运行 <code>opencode</code>（或 <code>opencode serve</code>）并保持它运行。</li>
+          <li>确认存在服务描述文件 <code>~/.local/state/opencode/service.json</code>。</li>
+          <li>回到这里点「重试连接」；或者先看界面演示。</li>
+        </ol>
+        <div class="offline-actions">
+          <button id="offline-retry" class="btn btn-primary" type="button">重试连接</button>
+          <a class="btn btn-ghost" href="/?demo=1">先看界面演示 →</a>
+        </div>
+        <p class="offline-hint">
+          如果 OpenCode 运行在别的地址，可用环境变量
+          <code>OPENCODE_SERVER_URL</code> / <code>OPENCODE_SERVER_PASSWORD</code> 指定后重启本工具。
+        </p>
+      </div>
+    </div>
+
+    <!-- 主界面 -->
+    <div id="app" class="app hidden">
+      <header class="topbar">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 40 40" fill="none">
+              <path d="M12 7v26" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" class="mark-main" />
+              <path d="M12 15c0 6.5 8 5.5 13 10.5" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" class="mark-side" />
+              <circle cx="12" cy="7" r="3.2" fill="currentColor" class="mark-main" />
+              <circle cx="12" cy="33" r="3.2" fill="currentColor" class="mark-main" />
+              <circle cx="27" cy="27.5" r="3.2" fill="currentColor" class="mark-side" />
+            </svg>
+          </span>
+          <div class="brand-text">
+            <strong>Branchline</strong>
+            <span>OpenCode 分支路线</span>
+          </div>
+        </div>
+        <div class="topbar-right">
+          <span id="project-chip" class="project-chip hidden"></span>
+          <span id="connection" class="conn conn-connecting">
+            <span class="conn-dot" aria-hidden="true"></span>
+            <span id="connection-text">连接中…</span>
+          </span>
+          <button id="refresh-btn" class="btn btn-ghost btn-sm" type="button" title="刷新会话树与当前对话">
+            <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M13.2 8a5.2 5.2 0 1 1-1.6-3.75" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+              <path d="M12.9 2.6v2.9H10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+            <span>刷新</span>
+          </button>
+        </div>
+      </header>
+
+      <main class="workspace">
+        <aside class="sidebar" aria-label="分支路线">
+          <div class="sidebar-head">
+            <div class="eyebrow-row">
+              <span class="eyebrow">主会话</span>
+              <span id="root-count" class="eyebrow-count"></span>
+            </div>
+            <div class="root-picker">
+              <select id="root-select" aria-label="选择主会话"></select>
+              <svg class="select-arrow" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                <path d="M3 4.5 6 7.5 9 4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </div>
+          </div>
+
+          <div class="legend" aria-hidden="true">
+            <span class="legend-item"><i class="legend-dot legend-main"></i>主线</span>
+            <span class="legend-item"><i class="legend-dot legend-side"></i>旁路</span>
+            <span class="legend-tip">点击节点切换</span>
+          </div>
+
+          <div id="tree" class="tree" aria-label="分支树"></div>
+
+          <div class="sidebar-foot">
+            <p>旁路是独立会话：在这里追问只影响旁路，不会写入主线上下文。</p>
+          </div>
+        </aside>
+
+        <section class="chat" aria-label="会话">
+          <header id="chat-head" class="chat-head"></header>
+          <div id="messages" class="messages" tabindex="0"></div>
+          <footer class="composer-wrap">
+            <div class="composer">
+              <div id="composer-target" class="composer-target"></div>
+              <textarea
+                id="composer-input"
+                rows="1"
+                placeholder="输入消息…"
+                spellcheck="false"
+                autocomplete="off"
+              ></textarea>
+              <div class="composer-actions">
+                <span id="composer-help" class="composer-help">划选 AI 回复文字可开旁路 · Ctrl + Enter 发送</span>
+                <button id="send-btn" class="btn btn-primary" type="button" disabled>发送</button>
+              </div>
+            </div>
+          </footer>
+        </section>
+      </main>
+
+      <div id="selection-popover" class="selection-popover hidden" role="tooltip">
+        <button id="selection-fork-btn" type="button" title="新建独立会话，只引用所选片段；最快、最省 token">
+          <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M5 3v10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+            <path d="M5 7c0 3 4 2.4 6 4.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+            <circle cx="5" cy="3" r="1.6" fill="currentColor" />
+            <circle cx="11" cy="12" r="1.6" fill="currentColor" />
+          </svg>
+          轻旁路 · 只带这段
+        </button>
+        <span class="pop-sep" aria-hidden="true"></span>
+        <button id="selection-deep-btn" type="button" title="fork 完整历史；保留全部上下文，长会话首轮更慢">
+          深旁路 · 带上下文
+        </button>
+      </div>
+
+      <div id="toasts" class="toasts" aria-live="polite"></div>
+    </div>
+
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>

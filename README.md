@@ -11,6 +11,7 @@
 | [msg-mcp](msg-mcp/) | **可热插拔的消息渠道**（微信内置，后续加 QQ/飞书/抖音），带本地模板匹配兜底 | `msg-mcp/` |
 | [runtime](runtime/) | **共享运行时**：一个 Python 跑所有工具 | `runtime/install.ps1` |
 | [opencode-procs](opencode-procs/) | OpenCode V2 TUI 插件：`/procs`（`/ps`）会话进程面板 | `opencode-procs/` |
+| [opencode-branches](opencode-branches/) | OpenCode V2 分支路线可视化页面：轻/深旁路、点击切换、带回主分支（零依赖、开箱即用） | `opencode-branches/start.cmd` |
 
 ## 共享运行时（推荐）
 

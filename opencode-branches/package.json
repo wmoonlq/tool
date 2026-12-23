@@ -1,0 +1,44 @@
+{
+  "name": "opencode-branches",
+  "version": "0.1.0",
+  "description": "Branchline — OpenCode V2 会话分支路线可视化：把 fork 画成树，点击切换主分支/旁路，旁路追问不污染主线上下文。独立 Web 页面，零依赖、开箱即用。",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/wmoonlq/tool.git",
+    "directory": "opencode-branches"
+  },
+  "homepage": "https://github.com/wmoonlq/tool/tree/main/opencode-branches",
+  "bugs": {
+    "url": "https://github.com/wmoonlq/tool/issues"
+  },
+  "bin": {
+    "opencode-branches": "./server.mjs"
+  },
+  "files": [
+    "server.mjs",
+    "public",
+    "start.cmd",
+    "start.sh",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "start": "node server.mjs",
+    "start:bun": "bun server.mjs",
+    "start:demo": "node server.mjs --demo",
+    "test": "bun test"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "keywords": [
+    "opencode",
+    "opencode-v2",
+    "branches",
+    "fork",
+    "session-tree",
+    "visualization"
+  ]
+}

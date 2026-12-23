@@ -1,0 +1,28 @@
+name: opencode-branches
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "opencode-branches/**"
+      - ".github/workflows/opencode-branches-test.yml"
+  pull_request:
+    paths:
+      - "opencode-branches/**"
+      - ".github/workflows/opencode-branches-test.yml"
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: opencode-branches
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      # test/core.test.mjs only imports bun:test and ../public/core.js; no install needed.
+      - run: bun test
+      - run: node --check server.mjs && node --check public/app.js && node --check public/core.js && node --check public/demo.js
