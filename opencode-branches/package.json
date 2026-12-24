@@ -1,6 +1,6 @@
 {
   "name": "opencode-branches",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Branchline — OpenCode V2 分支路线可视化：TUI 插件 /branches（分支树、切换会话、轻旁路提问、打开网页版）+ 零依赖本地 Web 图形页面（轻/深旁路、点击切换、带回主分支）。",
   "type": "module",
   "license": "MIT",

@@ -104,12 +104,17 @@ describe("行标记 / 文本宽度", () => {
 
   test("rowKindLabel / rowPrefix", () => {
     expect(rows.map(rowKindLabel)).toEqual(["主线", "旁路", "轻旁路"])
-    expect(rows.map(rowPrefix)).toEqual(["● ", "├─◆ ", "├─◆ "])
+    expect(rows.map(rowPrefix)).toEqual(["● ", "├─◆ ", "├─◇ "])
     const deep = buildBranchRows(
       [s("r"), s("f", { fork: { sessionID: "r" } }), s("n", { fork: { sessionID: "f" } })],
       "r",
     )
     expect(rowPrefix(deep[2]!)).toBe("   ├─◆ ")
+    const deepLight = buildBranchRows(
+      [s("r"), s("l", { metadata: { branchline: { parent: "r", quote: "" } } }), s("n", { metadata: { branchline: { parent: "l", quote: "x" } } })],
+      "r",
+    )
+    expect(rowPrefix(deepLight[2]!)).toBe("   ├─◇ ")
   })
 
   test("sessionTitle / snippet", () => {

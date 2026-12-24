@@ -36,11 +36,11 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
 
 | 命令 | 作用 |
 |---|---|
-| `/branches`（别名 `/branch`） | 打开 **TUI 分支路线面板**：当前项目的主线 / 旁路 / 轻旁路树。`↑↓` / `jk` 选择，`Enter`（或点击已选行）**切换到该真实会话**；`n` 输入问题开**轻旁路**（新建独立会话并自动发送问题、跳转过去）；`o` 启动/打开 Web 图形页面；`r` 刷新；`Esc` / `q` 关闭。在首页/无会话时执行会自动回退为打开 Web 页面。 |
-| `/branchline` | 启动本地 Branchline 服务（若没在跑）并直接在默认浏览器打开 Web 图形页面。 |
+| `/branches`（别名 `/branch`） | 打开简洁的 **TUI 分支路线面板**：当前项目的主线 / 旁路 / 轻旁路树。只绑定 `↑` / `↓` 选择、`Enter`（或点击已选行）**切换到该真实会话**、`Esc` 关闭；不占用单字母快捷键，避免和 OpenCode 快捷键冲突。在首页/无会话时执行会自动回退为打开 Web 页面。 |
+| `/branchline` | 启动本地 Branchline 服务（若没在跑）并直接在默认浏览器打开 Web 图形页面（轻/深旁路、划词、带回主分支等完整交互都在网页版）。 |
 
 - TUI 面板只在打开期间刷新（每 5 秒拉一次最近 500 条会话与运行状态，关闭即停；数据没变时不触发重绘，时间文案每 30 秒更新）；切换会话走 TUI 原生 tabs/router，**不新建会话、不改上下文**。
-- `n` 创建的轻旁路**不携带历史**，适合自包含问题（如“解释一下 RRF 是什么”）；需要基于上下文、划词开旁路、深旁路或「带回主分支」时，按 `o` 用 Web 图形页面（与 TUI 共享同一批真实会话）。
+- TUI 面板只做「看清分支 + 快速切换」这一件事；新建轻旁路、划词开旁路、深旁路、带回主分支都在 Web 图形页面完成（`/branchline`，与 TUI 共享同一批真实会话）。
 - 插件无第三方运行时依赖（`@opencode/plugin` 等由 OpenCode 运行时提供）；也可手动把整个 `opencode-branches` 目录复制到 `~/.config/opencode/plugins/opencode-branches`（需含 `index.ts`、`tui.tsx`、`logic.ts`、`web.ts`、`package.json`、`start.cmd`、`start.sh`、`branchline-server.mjs`、`public/`）。
 
 ### 方式 B：独立 Web 图形页面（零依赖）
@@ -161,7 +161,7 @@ start.cmd --demo
 - **渲染优化**：每条消息按内容签名缓存 HTML；Markdown 只解析文本块，思考/工具调用按纯文本折叠；流式更新只重绘变化消息。
 - **锚点懒加载**：分叉点文案（`在「…」之前分叉`）按需调用单条消息接口并缓存，失败自动退回标题文案。
 - **有界缓存**：消息 HTML 缓存超过阈值自动清空；切换会话时释放；分叉锚点缓存按 session/消息键保存。
-- **TUI 面板按需且去重**：TUI 插件加载时零请求、零定时器；`/branches` 仅在面板打开期间每 5 秒拉一次 500 条会话（≈245KB / ≈27ms）与 active（≈62B / ≈0.5ms），关闭即停。列表与运行状态做签名比较，结果未变时不写 signal、不触发重绘；时间文案由独立的 30 秒时钟更新。Web 服务只在按 `o` / `/branchline` 时按需拉起。
+- **TUI 面板按需且去重**：TUI 插件加载时零请求、零定时器；`/branches` 仅在面板打开期间每 5 秒拉一次 500 条会话（≈245KB / ≈27ms）与 active（≈62B / ≈0.5ms），关闭即停。列表与运行状态做签名比较，结果未变时不写 signal、不触发重绘；时间文案由独立的 30 秒时钟更新。Web 服务只在 `/branchline`（或首页执行 `/branches`）时按需拉起。
 
 ### 本机冒烟实测（2026-12-24）
 
@@ -194,7 +194,7 @@ start.cmd --demo
 - 深旁路复制完整历史，长会话首轮更慢且更贵；请优先用轻旁路查术语，需要完整上文再选深旁路。
 - 没有删除/归档分支的界面按钮（避免误删）；需要时可在 OpenCode 或 API 中处理。
 - Web 图形页面是独立页面，不会改变 OpenCode TUI 当前选中的会话；要**直接在 TUI 里切换**请用 TUI 插件的 `/branches` 面板。
-- TUI 面板只展示当前会话所在项目的分支树；划词、深旁路、带回主分支等完整交互在 Web 图形页面（面板按 `o` 打开）。TUI 面板与 `/branchline` 打开浏览器依赖本机 `cmd start` / `open` / `xdg-open`。
+- TUI 面板只展示当前会话所在项目的分支树，只做浏览与切换；划词、轻/深旁路创建、带回主分支等完整交互在 Web 图形页面（用 `/branchline` 打开）。TUI 面板与 `/branchline` 打开浏览器依赖本机 `cmd start` / `open` / `xdg-open`。
 
 ## 开发与测试
 
@@ -231,7 +231,7 @@ CI：`.github/workflows/opencode-branches-test.yml`（push/PR 改到 `opencode-b
 
 ## English
 
-An OpenCode V2 branch-map toolkit in one package: a **TUI plugin** (`/branches`, alias `/branch`, to view the main / side / light-branch tree, switch to any real session natively, create a light branch with a typed question, and open the web map; `/branchline` opens the browser UI) plus a **zero-dependency standalone web UI** (`branchline-server.mjs` + `public/`). It visualises native `fork` sessions and adds **light branches** (`metadata.branchline`) that do not copy full history, supports click/Enter switching, quoted selection popovers, bringing a branch's answer back as a main-branch draft, loading older messages, and a `--demo` mode with built-in fake data. Requires OpenCode V2 (verified with v2.1.1). Install the TUI plugin with `install.ps1` and restart OpenCode, or run `start.cmd` (Windows) / `node branchline-server.mjs` for the web UI.
+An OpenCode V2 branch-map toolkit in one package: a minimal **TUI plugin** (`/branches`, alias `/branch`, a clean read-only branch tree with only ↑/↓, Enter and Esc bound — switch to any real session natively without conflicting with OpenCode shortcuts; `/branchline` opens the browser UI) plus a **zero-dependency standalone web UI** (`branchline-server.mjs` + `public/`). It visualises native `fork` sessions and adds **light branches** (`metadata.branchline`) that do not copy full history, supports click/Enter switching, quoted selection popovers, bringing a branch's answer back as a main-branch draft, loading older messages, and a `--demo` mode with built-in fake data. Requires OpenCode V2 (verified with v2.1.1). Install the TUI plugin with `install.ps1` and restart OpenCode, or run `start.cmd` (Windows) / `node branchline-server.mjs` for the web UI.
 
 ## License
 

@@ -175,10 +175,11 @@ export function buildBranchRows(
   return rows
 }
 
-/** 树形前缀：主线 ●；旁路/轻旁路 ├─◆（多层缩进）。 */
+/** 树形前缀：主线 ●；旁路 ├─◆（多层缩进）；轻旁路 ├─◇。 */
 export function rowPrefix(row: BranchRow): string {
   if (row.depth <= 0) return "● "
-  return "   ".repeat(row.depth - 1) + "├─◆ "
+  const glyph = row.kind === "light" ? "◇" : "◆"
+  return "   ".repeat(row.depth - 1) + "├─" + glyph + " "
 }
 
 export function rowKindLabel(row: BranchRow): string {
