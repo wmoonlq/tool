@@ -1,7 +1,7 @@
 ﻿{
   "name": "opencode-procs",
-  "version": "0.4.0",
-  "description": "OpenCode V2 TUI plugin: /procs (/ps) htop-style session list with search, filters, sort modes, context bars and relative timestamps.",
+  "version": "0.8.0",
+  "description": "OpenCode V2 TUI plugin: /procs (/ps) card grid panel with a persistent left directory sidebar, showing active sessions across working directories with search, filters, sort modes, context bars and relative timestamps.",
   "type": "module",
   "license": "MIT",
   "repository": {

@@ -22,10 +22,50 @@ import type { MessageLike, SortKey, Stats, UsageLike } from "./logic"
 const PANEL = "oc-processes.list"
 const BOARD_ROUTE = "oc-processes.board"
 const MAX_ROWS = 200
-const REMOTE_LIMIT = 500
-const REMOTE_MS = 5000
+const REMOTE_LIMIT = MAX_ROWS
+const REMOTE_MS = 60000
+const REMOTE_EVENT_MS = 3000
+const REMOTE_FRESH_MS = 1000
+const STATS_USER_LIMIT = 100
+const STATS_RETRY_MS = 30000
+const STATS_DEBOUNCE_MS = 80
+const STATS_CACHE_LIMIT = 600
+const CLOCK_MS = 15000
 const BLINK_MS = 450
 const CONFIRM_MS = 4000
+
+// 宫格：每张卡片 6 行（上下边框 + 4 行内容）、卡片间距 1 行，最小卡片宽度约 34 列、最多 4 列。
+const CARD_H = 6
+const CARD_GAP = 1
+const CARD_MIN_W = 34
+const MAX_COLS = 4
+
+// 这些事件会改变跨目录会话列表（新增 / 删除 / 改名 / 归档 / 移动 / 执行状态），
+// 收到后合并刷新一次远端列表，避免固定轮询。
+// 注意：usage.updated / inbox.* 等高频事件不触发全量列表刷新（交给定时兜底），否则面板
+// 打开时服务端会反复查询跨目录会话、并把所有目录的 location services 一直保活。
+const REMOTE_EVENT_TYPES = new Set([
+  "server.connected",
+  "session.created",
+  "session.deleted",
+  "session.renamed",
+  "session.archived",
+  "session.unarchived",
+  "session.moved",
+  "session.execution.started",
+  "session.execution.succeeded",
+  "session.execution.failed",
+  "session.execution.interrupted",
+  "session.step.ended",
+  "session.compaction.ended",
+])
+
+// 流式输出事件非常密集（每个 token / 工具输入片段都会触发），但不会改变面板里展示的会话指标，
+// 直接忽略，避免面板打开时每 150ms 全量重算一遍。
+const isNoisyEvent = (type: string | undefined): boolean => {
+  if (!type) return false
+  return type.endsWith(".delta") || type === "session.tool.progress" || type === "session.step.streamed"
+}
 
 const BUSY_ON = "#25D8FF"
 const BUSY_OFF = "#0C4A5A"
@@ -53,7 +93,8 @@ type Row = {
   readonly dir: string
   readonly created: number
   readonly updated: number
-  readonly turns: number
+  readonly lastAt: number
+  readonly turns: number | undefined
   readonly used: number
   readonly limit: number
   readonly ctxText: string
@@ -63,33 +104,73 @@ type Row = {
   readonly model: string
   readonly current: boolean
   readonly openTab: boolean
-  readonly age: string
 }
 
-type SessionItem = { readonly kind: "session"; readonly session: SessionInfo }
-type GroupItem = { readonly kind: "group"; readonly key: string; readonly label: string; readonly count: number }
-type Item = SessionItem | GroupItem
-type ViewItem = GroupItem | { readonly kind: "row"; readonly row: Row }
+type DirEntry = {
+  readonly key: string
+  readonly label: string
+  readonly count: number
+  readonly running: number
+}
+
+type Pane = "dirs" | "sessions"
 
 type Layout = {
   readonly total: number
-  readonly titleW: number
-  readonly dirW: number
-  readonly ctxW: number
+  readonly split: boolean
+  readonly sideW: number
+  readonly mainW: number
+  readonly cols: number
+  readonly cardW: number
+  readonly innerW: number
   readonly barW: number
-  readonly flagsW: number
-  readonly showDir: boolean
-  readonly showFlags: boolean
+  readonly gridH: number
+  readonly gridRows: number
+  readonly capacity: number
 }
 
-// 面板关闭后保留视图状态：重新打开 /ps 回到上次的选中项、滚动位置和筛选。
+// 面板关闭后保留视图状态：重新打开 /ps 回到上次的选中项、目录、焦点、宫格滚动位置和筛选。
 const view = {
   sort: "updated" as SortKey,
   query: "",
   runningOnly: false,
-  currentDirOnly: false,
+  dirKey: "",
+  pane: "sessions" as Pane,
   selectedId: undefined as string | undefined,
-  scrollTop: 0,
+  scrollRow: 0,
+  dirScrollTop: 0,
+}
+
+type StatsEntry = { readonly stamp: string; readonly stats: Stats }
+type StatsFailure = { readonly stamp: string; readonly at: number }
+type RemoteState = { readonly list: readonly SessionInfo[]; readonly active: ReadonlySet<string> }
+
+// 跨面板 / 重开复用缓存：重新打开 /ps 时直接命中内存缓存，不再重复请求统计和列表。
+const statsCache = new Map<string, StatsEntry>()
+const statsInflight = new Map<string, string>()
+const statsFailed = new Map<string, StatsFailure>()
+const [statsRevision, setStatsRevision] = createSignal(0)
+let remoteCache: RemoteState = { list: [], active: new Set<string>() }
+let remoteFetchedAt = 0
+let statsWarnAt = 0
+
+function sessionStamp(session: SessionInfo): string {
+  const usage = (session as SessionInfo & SessionExtra).tokens
+  return `${session.time.updated}:${usage?.input ?? 0}:${usage?.output ?? 0}:${usage?.cache?.read ?? 0}:${
+    usage?.cache?.write ?? 0
+  }`
+}
+
+function putStats(sessionID: string, stamp: string, stats: Stats) {
+  statsCache.delete(sessionID)
+  statsCache.set(sessionID, { stamp, stats })
+  // Map 保持插入顺序，超限时淘汰最久未使用的条目。
+  while (statsCache.size > STATS_CACHE_LIMIT) {
+    const oldest = statsCache.keys().next().value
+    if (oldest === undefined) break
+    statsCache.delete(oldest)
+  }
+  setStatsRevision((value) => value + 1)
 }
 
 function ProcessPanel(props: { readonly panel: PanelInput }) {
@@ -98,41 +179,26 @@ function ProcessPanel(props: { readonly panel: PanelInput }) {
   const location = context.location ?? context.data.location.default()
   let disposed = false
 
-  const [tick, setTick] = createSignal(0)
-  const [blink, setBlink] = createSignal(true)
+  const [clock, setClock] = createSignal(Date.now())
+  const [blink, setBlink] = createSignal(false)
   const [sort, setSort] = createSignal<SortKey>(view.sort)
   const [query, setQuery] = createSignal(view.query)
   const [runningOnly, setRunningOnly] = createSignal(view.runningOnly)
-  const [currentDirOnly, setCurrentDirOnly] = createSignal(view.currentDirOnly)
+  const [dirKey, setDirKey] = createSignal(view.dirKey)
+  const [pane, setPane] = createSignal<Pane>(view.pane)
   const [searching, setSearching] = createSignal(false)
   const [selectedId, setSelectedId] = createSignal<string | undefined>(view.selectedId)
   const [hoverId, setHoverId] = createSignal<string | undefined>()
-  const [scrollTop, setScrollTop] = createSignal(view.scrollTop)
+  const [hoverDir, setHoverDir] = createSignal<string | undefined>()
+  const [scrollRow, setScrollRow] = createSignal(Math.max(0, view.scrollRow || 0))
+  const [dirScrollTop, setDirScrollTop] = createSignal(Math.max(0, view.dirScrollTop || 0))
+  const [rootHeight, setRootHeight] = createSignal(0)
   const [confirming, setConfirming] = createSignal<string | undefined>()
   const [syncing, setSyncing] = createSignal(false)
 
-  const bump = () => setTick((value) => value + 1)
-
-  // 服务端事件很密集，合并成 150ms 一次的刷新；窗口内的变更由 dirty 标记兜底。
-  let pendingBump: ReturnType<typeof setTimeout> | undefined
-  let bumpDirty = false
-  const scheduleBump = () => {
-    bumpDirty = true
-    if (pendingBump) return
-    pendingBump = setTimeout(() => {
-      pendingBump = undefined
-      if (!bumpDirty) return
-      bumpDirty = false
-      bump()
-    }, 150)
-  }
-
   // TUI 内存里只有当前工作目录的会话；其他目录的会话从 server API 拉取（不传 directory = 全量）。
-  // 每 5 秒轮询一次，running 状态用 session.active() 的全量快照，跨目录也能亮灯。
-  const [remote, setRemote] = createSignal<{ readonly list: readonly SessionInfo[]; readonly active: ReadonlySet<string> }>({
-    list: [],
-    active: new Set<string>(),
-  })
+  // 只拉顶层未归档会话（服务端过滤），事件到来时合并刷新一次，空闲 60 秒兜底；重开面板先用上次缓存。
+  const [remote, setRemote] = createSignal<RemoteState>(remoteCache)
   let remoteLoading = false
   let remoteQueued = false
   let remoteWarnAt = 0
@@ -147,7 +213,12 @@ function ProcessPanel(props: { readonly panel: PanelInput }) {
     setSyncing(true)
     let sessionsRequest: Promise<{ readonly data?: readonly SessionInfo[] }>
     try {
-      sessionsRequest = context.client.session.list({ limit: REMOTE_LIMIT, order: "desc" })
+      sessionsRequest = context.client.session.list({
+        limit: REMOTE_LIMIT,
+        order: "desc",
+        parentID: null,
+        archived: false,
+      })
     } catch (error) {
       remoteLoading = false
       setSyncing(false)
@@ -163,13 +234,14 @@ function ProcessPanel(props: { readonly panel: PanelInput }) {
       .catch(() => ({}) as Record<string, { readonly type?: string }>)
     void Promise.all([sessionsRequest, activeRequest])
       .then(([page, active]) => {
-        if (disposed) return
         const list = Array.isArray(page?.data) ? page.data : []
         const running = new Set<string>()
         for (const [sessionID, value] of Object.entries(active ?? {})) {
           if ((value as { readonly type?: string })?.type === "running") running.add(sessionID)
         }
-        setRemote({ list, active: running })
+        remoteCache = { list, active: running }
+        remoteFetchedAt = Date.now()
+        if (!disposed) setRemote(remoteCache)
       })
       .catch((error) => {
         const now = Date.now()
@@ -187,19 +259,36 @@ function ProcessPanel(props: { readonly panel: PanelInput }) {
         }
       })
   }
-  void loadRemote()
+  if (Date.now() - remoteFetchedAt > REMOTE_FRESH_MS) void loadRemote()
   const remoteTimer = setInterval(loadRemote, REMOTE_MS)
+  // 相对时间按 15 秒粗粒度刷新，不再每秒重算整个列表。
+  const clockTimer = setInterval(() => setClock(Date.now()), CLOCK_MS)
 
-  // 闪烁灯：450ms 一次；其余耗时数据每秒刷新一次。
-  const blinkTimer = setInterval(() => setBlink((value) => !value), BLINK_MS)
-  const timer = setInterval(bump, 1000)
-  const stopEvents = context.data.listen(scheduleBump)
+  let remoteSoon: ReturnType<typeof setTimeout> | undefined
+  let remoteDirty = false
+  const scheduleRemoteRefresh = (event: { readonly details?: { readonly type?: string } }) => {
+    const type = event?.details?.type
+    if (!type || !REMOTE_EVENT_TYPES.has(type)) return
+    remoteDirty = true
+    if (remoteSoon) return
+    remoteSoon = setTimeout(() => {
+      remoteSoon = undefined
+      if (disposed || !remoteDirty) return
+      remoteDirty = false
+      loadRemote()
+    }, REMOTE_EVENT_MS)
+  }
+
+  const stopEvents = context.data.listen((event) => {
+    if (isNoisyEvent(event?.details?.type)) return
+    scheduleRemoteRefresh(event)
+  })
   onCleanup(() => {
     disposed = true
-    clearInterval(blinkTimer)
-    clearInterval(timer)
+    clearInterval(clockTimer)
     clearInterval(remoteTimer)
-    if (pendingBump) clearTimeout(pendingBump)
+    if (remoteSoon) clearTimeout(remoteSoon)
+    remoteDirty = false
     stopEvents()
   })
 
@@ -207,50 +296,51 @@ function ProcessPanel(props: { readonly panel: PanelInput }) {
     view.sort = sort()
     view.query = query()
     view.runningOnly = runningOnly()
-    view.currentDirOnly = currentDirOnly()
+    view.dirKey = dirKey()
+    view.pane = pane()
+    view.scrollRow = scrollRow()
+    view.dirScrollTop = dirScrollTop()
   })
 
   createEffect(() => {
     const id = selectedId()
     if (id) view.selectedId = id
-    view.scrollTop = scrollTop()
   })
 
   const panelWidth = () => {
     const value = props.panel.width
-    return typeof value === "number" && Number.isFinite(value) ? value : 100
+    return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 100
   }
 
   const panelHeight = () => {
+    const measured = rootHeight()
+    if (measured > 0) return measured
     const value = (props.panel as PanelInput & { height?: number }).height
-    if (typeof value === "number" && Number.isFinite(value)) return value
+    if (typeof value === "number" && Number.isFinite(value) && value > 0) return value
     const rows = process.stdout.rows
     return typeof rows === "number" && rows > 16 ? rows - 6 : 34
   }
 
   const showDetails = () => panelHeight() >= 14
 
-  // 一屏能放多少行会话：顶部标题 1 + 表头 1 + 底部详情 2 + 帮助 1，再留 1 行余量。
-  const listHeight = () => {
-    const chrome = 4 + (searching() ? 1 : 0) + (showDetails() ? 2 : 0)
-    return Math.max(3, panelHeight() - chrome)
-  }
-
+  // 左侧目录栏 + 右侧宫格布局：目录栏在中宽以上终端常驻；右侧列数 / 卡片宽度按剩余宽度自适应。
   const layout = createMemo<Layout>(() => {
-    const total = Math.max(32, panelWidth() - 2)
-    const showDir = total >= 58
-    const showFlags = total >= 48
-    const dirW = showDir ? Math.min(18, Math.max(10, Math.floor(total * 0.16))) : 0
-    const barW = total >= 52 ? 5 : 0
-    const ctxW = barW > 0 ? barW + 6 : 5
-    const flagsW = showFlags ? 3 : 0
-    const dirCol = showDir ? dirW + 1 : 0
-    const titleW = Math.max(10, total - (4 + 5 + ctxW + 6 + flagsW) - dirCol)
-    return { total, titleW, dirW, ctxW, barW, flagsW, showDir, showFlags }
+    const total = Math.max(24, panelWidth() - 2)
+    const split = total >= 56
+    const sideW = split ? Math.max(16, Math.min(24, Math.floor(total * 0.2))) : 0
+    const mainW = split ? Math.max(24, total - sideW - 2) : total
+    const cols = Math.max(1, Math.min(MAX_COLS, Math.floor((mainW + CARD_GAP) / (CARD_MIN_W + CARD_GAP))))
+    const cardW = Math.max(20, Math.floor((mainW - CARD_GAP * (cols - 1)) / cols))
+    const innerW = Math.max(10, cardW - 4)
+    const barW = innerW >= 34 ? 8 : innerW >= 24 ? 5 : 3
+    const chrome = 1 + (searching() ? 1 : 0) + (showDetails() ? 2 : 0) + 1
+    const gridH = Math.max(CARD_H, panelHeight() - chrome)
+    const gridRows = Math.max(1, Math.floor((gridH + CARD_GAP) / (CARD_H + CARD_GAP)))
+    return { total, split, sideW, mainW, cols, cardW, innerW, barW, gridH, gridRows, capacity: gridRows * cols }
   })
 
+  // TUI 连接后已按 location 同步模型列表；这里只读缓存，不再主动发 /api/model 请求。
   const models = createMemo<ModelLike[]>(() => {
-    tick()
     try {
       return (context.data.location.model.list(location) ?? []) as ModelLike[]
     } catch {
@@ -268,9 +358,10 @@ function ProcessPanel(props: { readonly panel: PanelInput }) {
     return map
   })
 
-  // 项目名用于列表里的目录标签（跨目录时比裸目录名更好认）。
+  // 项目名用于卡片上的目录标签（跨目录时比裸目录名更好认）。
+  // TUI 的 data 层在连接 / project.updated 时已同步项目列表，这里只读缓存，
+  // 不再调用 project.sync()（该接口带 location 中间件，会触发不必要的位置加载）。
   const projectNames = createMemo(() => {
-    tick()
     const map = new Map<string, string>()
     try {
       for (const project of context.data.project.list()) {
@@ -282,64 +373,18 @@ function ProcessPanel(props: { readonly panel: PanelInput }) {
     return map
   })
 
-  let projectsSynced = false
-  const syncProjects = () => {
-    if (projectsSynced) return
-    projectsSynced = true
-    try {
-      if (context.data.project.list().length > 0) return
-    } catch {
-      // 继续尝试 sync
-    }
-    void context.data.project
-      .sync()
-      .then(scheduleBump)
-      .catch((error) => console.warn("[oc-processes] project list unavailable", error))
-  }
-  syncProjects()
-
   const currentDirectory = () => normalizeDirectory(location.directory)
-
-  const isRunning = (sessionID: string): boolean => {
-    if (remote().active.has(sessionID)) return true
-    try {
-      return context.data.session.status(sessionID) === "running"
-    } catch {
-      return false
-    }
-  }
 
   const dirLabel = (session: SessionInfo): string =>
     directoryLabel(session.location?.directory, currentDirectory(), projectNames().get(session.projectID))
 
-  const statsCache = new Map<string, { readonly stamp: string; readonly stats: Stats }>()
-
-  // 会话统计按需计算：只算当前可见的卡片，滚到哪算到哪，避免一次拉几百个会话的消息。
-  const statsFor = (session: SessionInfo): Stats => {
-    const usage = (session as SessionInfo & SessionExtra).tokens
-    let messages: MessageLike[] = []
-    try {
-      messages = (context.data.session.message.list(session.id) ?? []) as MessageLike[]
-    } catch {
-      messages = []
-    }
-    // 缓存键包含消息条数、首尾 id、文本长度与 token，消息被删/压缩/流式更新也能失效。
-    const first = messages[0]
-    const lastMessage = messages[messages.length - 1]
-    const stamp = `${session.time.updated}:${usage?.input ?? 0}:${usage?.output ?? 0}:${usage?.cache?.read ?? 0}:${
-      usage?.cache?.write ?? 0
-    }:${messages.length}:${first?.id ?? ""}:${lastMessage?.id ?? ""}:${first?.text?.length ?? 0}:${
-      lastMessage?.text?.length ?? 0
-    }:${lastMessage?.tokens?.input ?? 0}:${lastMessage?.tokens?.cache?.read ?? 0}`
-    const cached = statsCache.get(session.id)
-    if (cached && cached.stamp === stamp) return cached.stats
-    const stats = computeStats(messages)
-    statsCache.set(session.id, { stamp, stats })
-    return stats
+  // 只展示已经拉取过统计的卡片；未拉取的显示 "-"，选中时再按需加载。
+  const statsFor = (session: SessionInfo): Stats | undefined => {
+    statsRevision()
+    return statsCache.get(session.id)?.stats
   }
 
   const openTabs = createMemo(() => {
-    tick()
     try {
       const tabs = context.ui.tabs.enabled() ? (context.ui.tabs.list() ?? []) : []
       return new Set(tabs.map((tab) => tab.sessionID))
@@ -349,46 +394,43 @@ function ProcessPanel(props: { readonly panel: PanelInput }) {
   })
 
   const rowFor = (session: SessionInfo): Row => {
-    tick()
-    const now = Date.now()
     const stats = statsFor(session)
     const extra = session as SessionInfo & SessionExtra
     const modelRef = extra.model
     const model =
       modelRef?.providerID && modelRef.id ? modelMap().get(`${modelRef.providerID}\u0000${modelRef.id}`) : undefined
     const limit = model?.limit?.context ?? 0
-    const tokens = extra.tokens
-    const fallback = (tokens?.input ?? 0) + (tokens?.cache?.read ?? 0) + (tokens?.cache?.write ?? 0)
-    const used = stats.used || fallback
+    // 上下文占用只取最近一次 assistant 的 prompt token；session.tokens 是累计用量，
+    // 拿它当兜底会把长会话显示成 999% 爆表，统计未加载完时先显示 "-"。
+    const used = stats?.used ?? 0
     const usageInfo = contextInfo(used, limit)
-    const bar = contextBar(usageInfo.pct, layout().barW || 5).bar
+    const bar = contextBar(usageInfo.pct, layout().barW).bar
 
     return {
       session,
-      running: isRunning(session.id),
+      running: runningSet().has(session.id),
       title: session.title ?? "(未命名会话)",
       dir: dirLabel(session),
       created: session.time.created,
       updated: session.time.updated,
-      turns: stats.turns,
+      lastAt: stats?.lastAt || session.time.updated,
+      turns: stats?.turns,
       used,
       limit,
       ctxText: usageInfo.text,
       ctxPct: usageInfo.pct,
       bar,
-      question: stats.question ?? "",
+      question: stats?.question ?? "",
       model: modelRef?.id ?? "",
       current: Boolean(props.panel.sessionID) && session.id === props.panel.sessionID,
       openTab: openTabs().has(session.id),
-      age: relativeTime(stats.lastAt || session.time.updated, now),
     }
   }
 
   // 全部候选会话：server 拉到的跨目录列表 + 当前 TUI 内存里的会话，按 id 合并（内存里的更新优先）。
-  // 只做过滤 / 排序 / 截断，不碰消息，滚动时成本恒定。
+  // 只做过滤 / 排序 / 截断，不碰消息；只在数据或 15 秒时钟变化时重算。
   const sessions = createMemo<SessionInfo[]>(() => {
-    tick()
-    const now = Date.now()
+    const now = clock()
     const merged = new Map<string, SessionInfo>()
     for (const session of remote().list) merged.set(session.id, session)
     try {
@@ -405,9 +447,47 @@ function ProcessPanel(props: { readonly panel: PanelInput }) {
       .slice(0, MAX_ROWS)
   })
 
+  // 运行中会话集合一次算好，后续筛选 / 目录统计 / 排序 / 卡片渲染都只做 O(1) 查表。
+  const runningSet = createMemo(() => {
+    const set = new Set<string>()
+    const active = remote().active
+    for (const session of sessions()) {
+      if (active.has(session.id)) {
+        set.add(session.id)
+        continue
+      }
+      try {
+        if (context.data.session.status(session.id) === "running") set.add(session.id)
+      } catch {
+        // 本地 store 尚未加载时当作空闲
+      }
+    }
+    return set
+  })
+
+  const isRunning = (sessionID: string): boolean => runningSet().has(sessionID)
+
+  // 闪烁只影响“运行中”卡片的指示灯；没有任何运行中会话时彻底停掉 450ms 定时器。
+  let blinkTimer: ReturnType<typeof setInterval> | undefined
+  createEffect(() => {
+    if (runningSet().size === 0) {
+      if (blinkTimer) {
+        clearInterval(blinkTimer)
+        blinkTimer = undefined
+      }
+      setBlink(false)
+      return
+    }
+    if (blinkTimer) return
+    setBlink(true)
+    blinkTimer = setInterval(() => setBlink((value) => !value), BLINK_MS)
+  })
+  onCleanup(() => {
+    if (blinkTimer) clearInterval(blinkTimer)
+  })
+
   const matches = (session: SessionInfo): boolean => {
     if (runningOnly() && !isRunning(session.id)) return false
-    if (currentDirOnly() && normalizeDirectory(session.location?.directory) !== currentDirectory()) return false
     const needle = query().trim().toLowerCase()
     if (!needle) return true
     const haystack = `${session.title ?? ""} ${session.location?.directory ?? ""} ${
@@ -416,15 +496,67 @@ function ProcessPanel(props: { readonly panel: PanelInput }) {
     return haystack.includes(needle)
   }
 
+  // 全局筛选（不含目录选择）：目录统计和宫格都基于它。
+  const scoped = createMemo(() => sessions().filter(matches))
+
+  const dirOf = (session: SessionInfo): string => normalizeDirectory(session.location?.directory) || "?"
+
+  const inDir = (session: SessionInfo): boolean => {
+    const key = dirKey()
+    if (!key) return true
+    return dirOf(session) === key
+  }
+
+  // 目录切换顺序：全部 / 本目录 / 其他目录（按最近活跃排序），带上各目录的会话数与运行中数量。
+  const dirEntries = createMemo<DirEntry[]>(() => {
+    const list = scoped()
+    const current = currentDirectory()
+    const runningIds = runningSet()
+    const groups = new Map<string, { label: string; count: number; running: number; updated: number }>()
+    let running = 0
+    for (const session of list) {
+      const key = dirOf(session)
+      const isRun = runningIds.has(session.id)
+      if (isRun) running += 1
+      const existing = groups.get(key)
+      if (existing) {
+        existing.count += 1
+        if (isRun) existing.running += 1
+        if (session.time.updated > existing.updated) existing.updated = session.time.updated
+      } else {
+        groups.set(key, {
+          label: dirLabel(session),
+          count: 1,
+          running: isRun ? 1 : 0,
+          updated: session.time.updated,
+        })
+      }
+    }
+    const entries: DirEntry[] = [{ key: "", label: "全部", count: list.length, running }]
+    const here = groups.get(current)
+    if (here) {
+      entries.push({ key: current, label: "本目录", count: here.count, running: here.running })
+      groups.delete(current)
+    }
+    const rest = [...groups.entries()].toSorted(([, left], [, right]) => right.updated - left.updated)
+    for (const [key, group] of rest) {
+      entries.push({ key, label: group.label, count: group.count, running: group.running })
+    }
+    return entries
+  })
+
+  const selectedDir = createMemo(() => dirEntries().find((entry) => entry.key === dirKey()) ?? dirEntries()[0])
+
   const filtered = createMemo(() => {
-    tick()
-    const list = sessions().filter(matches)
+    const list = scoped().filter(inDir)
     if (sort() === "created") return list.toSorted((left, right) => right.time.created - left.time.created)
-    if (sort() === "status")
+    if (sort() === "status") {
+      const ids = runningSet()
       return list.toSorted(
         (left, right) =>
-          (isRunning(left.id) ? 0 : 1) - (isRunning(right.id) ? 0 : 1) || right.time.updated - left.time.updated,
+          (ids.has(left.id) ? 0 : 1) - (ids.has(right.id) ? 0 : 1) || right.time.updated - left.time.updated,
       )
+    }
     if (sort() === "dir")
       return list.toSorted(
         (left, right) =>
@@ -433,25 +565,22 @@ function ProcessPanel(props: { readonly panel: PanelInput }) {
     return list.toSorted((left, right) => right.time.updated - left.time.updated)
   })
 
-  const items = createMemo<Item[]>(() => {
-    const list = filtered()
-    if (sort() !== "dir") return list.map((session) => ({ kind: "session", session }))
-    const groups = new Map<string, { readonly label: string; readonly sessions: SessionInfo[] }>()
-    for (const session of list) {
-      const key = normalizeDirectory(session.location?.directory) || "?"
-      const existing = groups.get(key)
-      if (existing) existing.sessions.push(session)
-      else groups.set(key, { label: dirLabel(session), sessions: [session] })
-    }
-    const ordered = [...groups.entries()].toSorted(([leftKey, left], [rightKey, right]) => {
-      if (leftKey === currentDirectory()) return -1
-      if (rightKey === currentDirectory()) return 1
-      return left.label.localeCompare(right.label, "zh")
-    })
-    return ordered.flatMap(([key, group]) => [
-      { kind: "group", key, label: group.label, count: group.sessions.length } as GroupItem,
-      ...group.sessions.map((session) => ({ kind: "session", session }) as SessionItem),
-    ])
+  // 选中的目录不存在时回到「全部」（例如搜索把当前目录筛掉了）。
+  createEffect(() => {
+    const key = dirKey()
+    if (!key) return
+    if (dirEntries().some((entry) => entry.key === key)) return
+    setDirKey("")
+  })
+
+  // 目录切换后从第一行宫格开始看（首次打开保留上次的滚动位置）。
+  let lastDirKey = dirKey()
+  createEffect(() => {
+    const key = dirKey()
+    if (key === lastDirKey) return
+    lastDirKey = key
+    setScrollRow(0)
+    setConfirming(undefined)
   })
 
   // 选中项按 session id 跟踪，列表重排时高亮不会跳到别的会话。
@@ -463,219 +592,168 @@ function ProcessPanel(props: { readonly panel: PanelInput }) {
     setSelectedId(list[0].id)
   })
 
-  // 窗口变矮 / 会话变少时把滚动位置拉回合法范围。
+  // 窗口变矮 / 会话变少时把宫格滚动位置拉回合法范围。
   createEffect(() => {
-    const max = Math.max(0, items().length - listHeight())
-    if (scrollTop() > max) setScrollTop(max)
+    const totalRows = Math.ceil(filtered().length / layout().cols)
+    const max = Math.max(0, totalRows - layout().gridRows)
+    if (scrollRow() > max) setScrollRow(max)
   })
 
-  // 选中项翻出屏幕时自动跟随，视口随之滚动。
+  // 选中项翻出屏幕时自动跟随，视口按宫格行滚动。
   createEffect(() => {
     const id = selectedId()
     if (!id) return
-    const index = items().findIndex((item) => item.kind === "session" && item.session.id === id)
+    const index = filtered().findIndex((session) => session.id === id)
     if (index < 0) return
-    const top = scrollTop()
-    const height = listHeight()
-    if (index < top) setScrollTop(index)
-    else if (index >= top + height) setScrollTop(Math.max(0, index - height + 1))
+    const row = Math.floor(index / layout().cols)
+    const top = scrollRow()
+    const height = layout().gridRows
+    if (row < top) setScrollRow(row)
+    else if (row >= top + height) setScrollRow(Math.max(0, row - height + 1))
   })
 
-  const visibleItems = createMemo(() => items().slice(scrollTop(), scrollTop() + listHeight()))
-
-  const viewItems = createMemo<ViewItem[]>(() => {
-    tick()
-    return visibleItems().map((item) => (item.kind === "group" ? item : { kind: "row", row: rowFor(item.session) }))
+  const visibleSessions = createMemo(() => {
+    const start = scrollRow() * layout().cols
+    return filtered().slice(start, start + layout().capacity)
   })
 
-  const visibleSessions = createMemo(() =>
-    viewItems()
-      .filter((item): item is Extract<ViewItem, { kind: "row" }> => item.kind === "row")
-      .map((item) => item.row.session),
-  )
+  const visibleRows = createMemo<Row[]>(() => visibleSessions().map((session) => rowFor(session)))
 
-  // 消息同步：只同步当前可见的会话，并发上限 4，避免把大量请求同时打到本地服务。
-  const requested = new Set<string>()
-  const failed = new Map<string, number>()
-  const retries = new Map<string, number>()
-  const queue: string[] = []
-  let active = 0
+  // 左侧目录栏可视行数：标题占 1 行，其余给目录条目。
+  const dirRows = () => Math.max(1, layout().gridH - 1)
+
+  // 窗口变矮 / 目录变少时把目录栏滚动位置拉回合法范围。
+  createEffect(() => {
+    const max = Math.max(0, dirEntries().length - dirRows())
+    if (dirScrollTop() > max) setDirScrollTop(max)
+  })
+
+  // 选中的目录翻出屏幕时自动跟随。
+  createEffect(() => {
+    const index = dirEntries().findIndex((entry) => entry.key === dirKey())
+    if (index < 0) return
+    const top = dirScrollTop()
+    const height = dirRows()
+    if (index < top) setDirScrollTop(index)
+    else if (index >= top + height) setDirScrollTop(Math.max(0, index - height + 1))
+  })
+
+  const visibleDirs = createMemo(() => dirEntries().slice(dirScrollTop(), dirScrollTop() + dirRows()))
+
+  const selectedSession = createMemo(() => {
+    const id = selectedId()
+    if (!id) return undefined
+    return filtered().find((item) => item.id === id)
+  })
+
+  const requestStats = (session: SessionInfo) => {
+    const stamp = sessionStamp(session)
+    if (statsCache.get(session.id)?.stamp === stamp) return
+    if (statsInflight.get(session.id) === stamp) return
+    const failed = statsFailed.get(session.id)
+    if (failed) {
+      if (failed.stamp === stamp && Date.now() - failed.at < STATS_RETRY_MS) return
+      if (failed.stamp !== stamp) statsFailed.delete(session.id)
+    }
+    statsInflight.set(session.id, stamp)
+    void Promise.resolve()
+      .then(() =>
+        Promise.all([
+          context.client.message.list({ sessionID: session.id, type: "user", limit: STATS_USER_LIMIT, order: "desc" }),
+          context.client.message.list({ sessionID: session.id, type: "assistant", limit: 1, order: "desc" }),
+        ]),
+      )
+      .then(([users, assistants]) => {
+        const rows = [
+          ...((users as unknown as { readonly data?: readonly MessageLike[] } | undefined)?.data ?? []),
+          ...((assistants as unknown as { readonly data?: readonly MessageLike[] } | undefined)?.data ?? []),
+        ]
+        putStats(session.id, stamp, computeStats(rows))
+        statsFailed.delete(session.id)
+      })
+      .catch((error) => {
+        statsFailed.set(session.id, { stamp, at: Date.now() })
+        while (statsFailed.size > 200) {
+          const oldest = statsFailed.keys().next().value
+          if (oldest === undefined) break
+          statsFailed.delete(oldest)
+        }
+        const now = Date.now()
+        if (now - statsWarnAt > 60_000) {
+          statsWarnAt = now
+          console.warn("[oc-processes] session stats unavailable", error)
+        }
+      })
+      .finally(() => {
+        if (statsInflight.get(session.id) === stamp) statsInflight.delete(session.id)
+      })
+  }
+
+  // 统计按需加载：只为当前选中的卡片拉取（80ms 防抖，快速移动不会排队请求）；
+  // 其他卡片命中内存缓存，重开面板直接复用缓存，不再一次为整屏会话打几十个请求。
+  let statsTimer: ReturnType<typeof setTimeout> | undefined
+  createEffect(() => {
+    const session = selectedSession()
+    statsRevision()
+    if (statsTimer) {
+      clearTimeout(statsTimer)
+      statsTimer = undefined
+    }
+    if (!session) return
+    const stamp = sessionStamp(session)
+    if (statsCache.get(session.id)?.stamp === stamp) return
+    if (statsInflight.get(session.id) === stamp) return
+    const failed = statsFailed.get(session.id)
+    if (failed && failed.stamp === stamp && Date.now() - failed.at < STATS_RETRY_MS) return
+    statsTimer = setTimeout(() => {
+      statsTimer = undefined
+      if (!disposed) requestStats(session)
+    }, STATS_DEBOUNCE_MS)
+  })
   onCleanup(() => {
-    queue.length = 0
-    statsCache.clear()
-  })
-
-  const messageSync = (() => {
-    const messageData = (
-      context.data.session as unknown as {
-        message?: { sync?: (sessionID: string) => Promise<unknown> }
-      }
-    ).message
-    if (!messageData || typeof messageData.sync !== "function") return undefined
-    return (sessionID: string) => messageData.sync!(sessionID)
-  })()
-
-  const pump = () => {
-    if (disposed) return
-    while (active < 4 && queue.length > 0) {
-      const id = queue.shift()!
-      if (!messageSync) {
-        queue.length = 0
-        requested.clear()
-        return
-      }
-      active += 1
-      void Promise.resolve()
-        .then(() => {
-          if (disposed) return
-          return messageSync(id)
-        })
-        .then(() => {
-          statsCache.delete(id)
-          retries.delete(id)
-          failed.delete(id)
-          if (!disposed) scheduleBump()
-        })
-        .catch((error) => {
-          console.warn("[oc-processes] message sync failed", id, error)
-          const attempt = (retries.get(id) ?? 0) + 1
-          if (attempt <= 2 && !disposed) {
-            // 保留 requested，避免 effect 重复入队；直接重排一次。
-            retries.set(id, attempt)
-            queue.push(id)
-          } else {
-            retries.delete(id)
-            requested.delete(id)
-            failed.set(id, Date.now())
-          }
-        })
-        .finally(() => {
-          active -= 1
-          if (!disposed) pump()
-        })
-    }
-  }
-
-  createEffect(() => {
-    const list = visibleSessions()
-    const visible = new Set(list.map((session) => session.id))
-    for (const id of requested) {
-      if (!visible.has(id)) {
-        requested.delete(id)
-        retries.delete(id)
-        failed.delete(id)
-      }
-    }
-    const nowMs = Date.now()
-    for (const [id, at] of failed) {
-      if (!visible.has(id) || nowMs - at > 60_000) failed.delete(id)
-    }
-    for (let index = queue.length - 1; index >= 0; index -= 1) {
-      if (!visible.has(queue[index])) queue.splice(index, 1)
-    }
-    for (const session of list) {
-      const id = session.id
-      if (requested.has(id) || failed.has(id)) continue
-      requested.add(id)
-      queue.push(id)
-    }
-    pump()
-  })
-
-  // 只保留当前可见会话的缓存，避免长时间运行后无限增长。
-  createEffect(() => {
-    const visible = new Set(visibleSessions().map((session) => session.id))
-    for (const key of statsCache.keys()) {
-      if (!visible.has(key)) statsCache.delete(key)
-    }
-  })
-
-  // 模型列表为空时同步；失败/为空时按 5s、10s 退避，最多 3 次后放弃。
-  let modelsSynced = false
-  let modelSyncing = false
-  let modelRetryAt = 0
-  let modelAttempts = 0
-  const scheduleModelRetry = () => {
-    modelAttempts += 1
-    if (modelAttempts >= 3) {
-      modelsSynced = true
-      return
-    }
-    modelRetryAt = Date.now() + Math.min(60_000, 5_000 * 2 ** (modelAttempts - 1))
-  }
-  createEffect(() => {
-    tick()
-    if (modelsSynced || modelSyncing) return
-    if (Date.now() < modelRetryAt) return
-    try {
-      const list = context.data.location.model.list(location)
-      if (list && list.length > 0) {
-        modelsSynced = true
-        return
-      }
-    } catch (error) {
-      console.warn("[oc-processes] model list unavailable", error)
-    }
-    modelSyncing = true
-    try {
-      const result = context.data.location.model.sync(location)
-      if (result && typeof result.then === "function") {
-        void result
-          .then(() => {
-            const models = context.data.location.model.list(location)
-            if (models && models.length > 0) {
-              modelsSynced = true
-              modelAttempts = 0
-            } else {
-              scheduleModelRetry()
-            }
-            scheduleBump()
-          })
-          .catch((error) => {
-            console.warn("[oc-processes] model sync failed", error)
-            scheduleModelRetry()
-          })
-          .finally(() => {
-            modelSyncing = false
-          })
-      } else {
-        // sync 返回非 Promise 时不代表数据已就绪，稍后重试。
-        scheduleModelRetry()
-        modelSyncing = false
-      }
-    } catch (error) {
-      console.warn("[oc-processes] model sync unavailable", error)
-      modelSyncing = false
-      scheduleModelRetry()
-    }
+    if (statsTimer) clearTimeout(statsTimer)
   })
 
   const selectedRow = createMemo<Row | undefined>(() => {
-    tick()
-    const id = selectedId()
-    if (!id) return undefined
-    const session = sessions().find((item) => item.id === id)
+    const session = selectedSession()
     return session ? rowFor(session) : undefined
   })
 
+  // 宫格内按线性索引移动选中项：↑↓ 跨一列数（换行），←→ 移动一格。
   const move = (delta: number) => {
-    const list = items()
-    let index = list.findIndex((item) => item.kind === "session" && item.session.id === selectedId())
-    if (index < 0) index = list.findIndex((item) => item.kind === "session")
-    if (index < 0) return
-    const step = delta > 0 ? 1 : -1
-    let next = index
-    for (let count = 0; count < Math.abs(delta); count += 1) {
-      let candidate = next + step
-      while (candidate >= 0 && candidate < list.length && list[candidate]!.kind !== "session") candidate += step
-      if (candidate < 0 || candidate >= list.length) break
-      next = candidate
-    }
-    const item = list[next]
-    if (item?.kind !== "session") return
-    setSelectedId(item.session.id)
+    const list = filtered()
+    if (list.length === 0) return
+    const current = list.findIndex((session) => session.id === selectedId())
+    const from = current < 0 ? 0 : current
+    const next = Math.max(0, Math.min(list.length - 1, from + delta))
+    if (next === from && current >= 0) return
+    setSelectedId(list[next]!.id)
     setConfirming(undefined)
   }
+
+  const moveDir = (delta: number) => {
+    const list = dirEntries()
+    if (list.length === 0) return
+    let index = list.findIndex((entry) => entry.key === dirKey())
+    if (index < 0) index = 0
+    const next = Math.max(0, Math.min(list.length - 1, index + delta))
+    if (next === index) return
+    setDirKey(list[next]!.key)
+    setConfirming(undefined)
+  }
+
+  // ←→ / Tab 在左侧目录栏和右侧宫格之间切换；↑↓ 只移动当前聚焦的那一栏。
+  const focusPane = (next: Pane) => {
+    setPane(next)
+    setConfirming(undefined)
+  }
+
+  const togglePane = () => {
+    if (!layout().split) return
+    focusPane(pane() === "dirs" ? "sessions" : "dirs")
+  }
+
+  const dirsFocused = () => layout().split && pane() === "dirs"
 
   const jump = (row: Row) => {
     try {
@@ -734,7 +812,6 @@ function ProcessPanel(props: { readonly panel: PanelInput }) {
         return
       }
       context.ui.toast.show({ message: `已关闭标签：${row.title}`, variant: "success" })
-      bump()
     } catch (error) {
       context.ui.toast.show({
         message: `关标签失败：${error instanceof Error ? error.message : String(error)}`,
@@ -748,6 +825,8 @@ function ProcessPanel(props: { readonly panel: PanelInput }) {
 
   const startSearch = () => {
     setQuery("")
+    setScrollRow(0)
+    focusPane("sessions")
     setSearching(true)
   }
 
@@ -755,27 +834,40 @@ function ProcessPanel(props: { readonly panel: PanelInput }) {
 
   const cancelSearch = () => {
     setQuery("")
+    setScrollRow(0)
     setSearching(false)
   }
 
   const clearFilters = () => {
     setQuery("")
     setRunningOnly(false)
-    setCurrentDirOnly(false)
+    setDirKey("")
     setSearching(false)
+    setScrollRow(0)
+    setConfirming(undefined)
+  }
+
+  // d：在 全部 → 本目录 → 其他目录 之间循环切换。
+  const cycleDir = () => {
+    const list = dirEntries()
+    if (list.length <= 1) return
+    const index = list.findIndex((entry) => entry.key === dirKey())
+    const next = list[(index + 1) % list.length] ?? list[0]
+    if (!next) return
+    setDirKey(next.key)
+    focusPane("dirs")
   }
 
   const cycleSort = () => {
     setSort((value) => nextSort(value))
-    setScrollTop(0)
+    setScrollRow(0)
     setConfirming(undefined)
   }
 
   const refresh = () => {
-    requested.clear()
-    failed.clear()
     statsCache.clear()
-    bump()
+    statsFailed.clear()
+    setStatsRevision((value) => value + 1)
     loadRemote()
   }
 
@@ -801,20 +893,73 @@ function ProcessPanel(props: { readonly panel: PanelInput }) {
         ],
       }
     }
+    const step = layout().cols
+    const page = layout().capacity
     return {
       mode: "global",
       priority: 30,
       commands: [
-        { id: "oc-processes.up", bind: "up", run: () => move(-1) },
-        { id: "oc-processes.down", bind: "down", run: () => move(1) },
-        { id: "oc-processes.up-k", bind: "k", run: () => move(-1) },
-        { id: "oc-processes.down-j", bind: "j", run: () => move(1) },
-        { id: "oc-processes.page-up", bind: "ctrl+u", run: () => move(-listHeight()) },
-        { id: "oc-processes.page-down", bind: "ctrl+d", run: () => move(listHeight()) },
+        { id: "oc-processes.up", bind: "up", run: () => (dirsFocused() ? moveDir(-1) : move(-step)) },
+        { id: "oc-processes.down", bind: "down", run: () => (dirsFocused() ? moveDir(1) : move(step)) },
+        { id: "oc-processes.up-k", bind: "k", run: () => (dirsFocused() ? moveDir(-1) : move(-step)) },
+        { id: "oc-processes.down-j", bind: "j", run: () => (dirsFocused() ? moveDir(1) : move(step)) },
+        {
+          id: "oc-processes.left",
+          bind: "left",
+          run: () => {
+            if (dirsFocused()) return
+            move(-1)
+          },
+        },
+        {
+          id: "oc-processes.right",
+          bind: "right",
+          run: () => {
+            if (dirsFocused()) {
+              focusPane("sessions")
+              return
+            }
+            move(1)
+          },
+        },
+        {
+          id: "oc-processes.left-h",
+          bind: "h",
+          run: () => {
+            if (dirsFocused()) return
+            move(-1)
+          },
+        },
+        {
+          id: "oc-processes.right-l",
+          bind: "l",
+          run: () => {
+            if (dirsFocused()) {
+              focusPane("sessions")
+              return
+            }
+            move(1)
+          },
+        },
+        { id: "oc-processes.pane-toggle", bind: "tab", run: togglePane },
+        {
+          id: "oc-processes.page-up",
+          bind: "ctrl+u",
+          run: () => (dirsFocused() ? moveDir(-dirRows()) : move(-page)),
+        },
+        {
+          id: "oc-processes.page-down",
+          bind: "ctrl+d",
+          run: () => (dirsFocused() ? moveDir(dirRows()) : move(page)),
+        },
         {
           id: "oc-processes.jump",
           bind: "return",
           run: () => {
+            if (dirsFocused()) {
+              focusPane("sessions")
+              return
+            }
             const row = selectedRow()
             if (row) jump(row)
           },
@@ -823,6 +968,7 @@ function ProcessPanel(props: { readonly panel: PanelInput }) {
           id: "oc-processes.interrupt",
           bind: "i",
           run: () => {
+            if (dirsFocused()) return
             const row = selectedRow()
             if (row) void interrupt(row)
           },
@@ -831,14 +977,22 @@ function ProcessPanel(props: { readonly panel: PanelInput }) {
           id: "oc-processes.close-tab",
           bind: "x",
           run: () => {
+            if (dirsFocused()) return
             const row = selectedRow()
             if (row) closeTab(row, confirming() === row.session.id)
           },
         },
         { id: "oc-processes.search", bind: "/", run: startSearch },
         { id: "oc-processes.sort", bind: "s", run: cycleSort },
-        { id: "oc-processes.running", bind: "f", run: () => setRunningOnly((value) => !value) },
-        { id: "oc-processes.directory", bind: "d", run: () => setCurrentDirOnly((value) => !value) },
+        {
+          id: "oc-processes.running",
+          bind: "f",
+          run: () => {
+            setRunningOnly((value) => !value)
+            setScrollRow(0)
+          },
+        },
+        { id: "oc-processes.directory", bind: "d", run: cycleDir },
         { id: "oc-processes.clear", bind: "a", run: clearFilters },
         { id: "oc-processes.refresh", bind: "r", run: refresh },
         { id: "oc-processes.back", bind: "b", run: back },
@@ -854,23 +1008,30 @@ function ProcessPanel(props: { readonly panel: PanelInput }) {
   const filteredCount = () => filtered().length
   const totalCount = () => sessions().length
   const runningCount = () => filtered().reduce((count, session) => (isRunning(session.id) ? count + 1 : count), 0)
-  const directoryCount = () =>
-    new Set(filtered().map((session) => normalizeDirectory(session.location?.directory))).size
+  const directoryCount = () => new Set(scoped().map((session) => dirOf(session))).size
 
   const filterChips = () => {
     const chips: string[] = []
     if (runningOnly()) chips.push("运行中")
-    if (currentDirOnly()) chips.push("本目录")
     if (query()) chips.push(`搜索 ${query()}`)
+    if (dirKey() && !layout().split) chips.push(`目录 ${selectedDir()?.label ?? "?"}`)
     return chips.length > 0 ? chips.join(" · ") : ""
+  }
+
+  const rangeInfo = () => {
+    const total = filteredCount()
+    if (total === 0) return ""
+    const start = scrollRow() * layout().cols + 1
+    const end = Math.min(total, (scrollRow() + layout().gridRows) * layout().cols)
+    return ` · ${start}-${end}/${total}`
   }
 
   const headerLeft = () => {
     const counts =
-      filterChips().length > 0
+      filterChips().length > 0 || dirKey()
         ? `${filteredCount()}/${totalCount()} 会话`
         : `${totalCount()} 会话`
-    return `${counts} · ${runningCount()} 在跑 · ${directoryCount()} 个目录`
+    return `${counts}${rangeInfo()} · ${runningCount()} 在跑 · ${directoryCount()} 个目录`
   }
 
   const headerRight = () => {
@@ -880,20 +1041,30 @@ function ProcessPanel(props: { readonly panel: PanelInput }) {
     return chips ? `${chips} · ${status}${loading}` : `${status}${loading}`
   }
 
-  const groupText = (item: GroupItem) => truncateWidth(`▾ ${item.label} · ${item.count}`, layout().total)
+  const headerWidths = () => {
+    const right = Math.min(30, Math.max(12, Math.floor(layout().total * 0.35)))
+    return { right, left: Math.max(10, layout().total - right - 1) }
+  }
+
+  const sidebarLabelW = () => Math.max(4, layout().sideW - 6)
+
+  const dividerLines = () => Array.from({ length: layout().gridH }, (_, index) => index)
 
   const detailMeta = () => {
     const row = selectedRow()
     if (!row) return "没有选中的会话"
     const dir = row.session.location?.directory ?? "未知目录"
     const model = row.model ? ` · ${row.model}` : ""
-    const updated = shortTime(row.updated, new Date().getFullYear())
-    return `目录 ${dir}${model} · ${row.turns} 轮 · ctx ${row.ctxText} · 更新 ${row.age}（${updated}）`
+    const now = clock()
+    const updated = shortTime(row.updated, new Date(now).getFullYear())
+    const age = relativeTime(row.lastAt || row.updated, now)
+    const turns = row.turns === undefined ? "-" : String(row.turns)
+    return `目录 ${dir}${model} · ${turns} 轮 · ctx ${row.ctxText} · 更新 ${age}（${updated}）`
   }
 
   const detailQuestion = () => {
     const row = selectedRow()
-    if (!row) return "用 ↑↓ / jk 选择，⏎ 打开，Esc 返回"
+    if (!row) return "方向键选择，⏎ 打开，Esc 返回"
     return row.question ? `问 ${row.question}` : "问 -"
   }
 
@@ -901,9 +1072,14 @@ function ProcessPanel(props: { readonly panel: PanelInput }) {
     if (searching()) return "输入关键词过滤标题 / 目录 · ⏎ 应用 · Esc 取消"
     const row = selectedRow()
     if (row && confirming() === row.session.id) return `再按一次 x 确认关闭「${row.title}」 · Esc 取消`
+    if (dirsFocused())
+      return "↑↓ 选择目录 · ⏎/→ 进入会话 · Tab 切换栏 · / 搜索 · s 排序 · f 运行中 · d 切目录 · r 刷新 · Esc 返回"
     if (filteredCount() === 0) return "没有匹配的会话 · a 清除筛选 · r 刷新 · Esc 返回"
-    const hints = ["Esc 返回", "⏎ 打开", "i 中断", "x 关标签", "/ 搜索", "s 排序", "f 运行中", "d 本目录", "r 刷新"]
+    const hints = ["Esc 返回", "↑↓←→ 选择"]
+    if (layout().split) hints.push("Tab 目录")
+    hints.push("⏎ 打开", "i 中断", "x 关标签", "/ 搜索", "s 排序", "f 运行中", "d 切目录")
     if (filterChips()) hints.push("a 清除")
+    hints.push("r 刷新")
     return hints.join(" · ")
   }
 
@@ -918,15 +1094,71 @@ function ProcessPanel(props: { readonly panel: PanelInput }) {
     return theme.text.muted
   }
 
-  const ctxCell = (row: Row) => {
-    const pct = padStartWidth(`${row.ctxPct}%`, 4)
-    return layout().barW > 0 ? `${row.bar} ${pct} ` : `${pct} `
+  // 单张会话卡片：边框高亮 = 选中 / 悬停；未加载统计时轮次显示 `-`、上下文显示 `ctx -`。
+  const sessionCard = (row: () => Row) => {
+    const selected = () => row().session.id === selectedId()
+    const active = () => selected() && (pane() === "sessions" || !layout().split)
+    const hovered = () => hoverId() === row().session.id
+    const borderColor = () => (active() ? SELECTED : hovered() ? theme.text.base : theme.text.faint)
+    const titleW = () => Math.max(4, layout().innerW - 4)
+    const meta = () =>
+      truncateWidth(
+        `${row().dir} · ${row().turns === undefined ? "轮次 -" : `${row().turns} 轮`} · ${relativeTime(
+          row().lastAt || row().updated,
+          clock(),
+        )}`,
+        layout().innerW,
+      )
+    const hasCtx = () => row().turns !== undefined && row().used > 0
+    const ctxLine = () => {
+      if (!hasCtx()) return truncateWidth("ctx -", layout().innerW)
+      // 模型上限未知时 pct 为 0，直接展示已用 token 数，避免显示成 0%。
+      if (row().ctxPct <= 0) return truncateWidth(`ctx ${row().ctxText}`, layout().innerW)
+      const bar = contextBar(row().ctxPct, layout().barW).bar
+      return truncateWidth(`ctx ${bar} ${padStartWidth(`${row().ctxPct}%`, 4)}`, layout().innerW)
+    }
+    const questionLine = () => truncateWidth(`问 ${row().question || "-"}`, layout().innerW)
+
+    return (
+      <box
+        width={layout().cardW}
+        height={CARD_H}
+        flexDirection="column"
+        paddingLeft={1}
+        paddingRight={1}
+        border
+        borderStyle="rounded"
+        borderColor={borderColor()}
+        backgroundColor={active() ? theme.background.raised.high : theme.background.base}
+        onMouseDown={() => {
+          if (selected()) jump(row())
+          else {
+            setSelectedId(row().session.id)
+            focusPane("sessions")
+            setConfirming(undefined)
+          }
+        }}
+        onMouseOver={() => setHoverId(row().session.id)}
+        onMouseOut={() => setHoverId((value) => (value === row().session.id ? undefined : value))}
+      >
+        <box flexDirection="row" height={1}>
+          <text fg={rowColor(row())}>●</text>
+          <text fg={theme.text.base}>
+            {` ${padEndWidth(truncateWidth(row().title, titleW()), titleW())}`}
+          </text>
+          <text fg={row().current || row().openTab ? theme.text.base : theme.text.faint}>
+            {`${row().current ? "★" : " "}${row().openTab ? "▣" : " "}`}
+          </text>
+        </box>
+        <text fg={theme.text.muted}>{meta()}</text>
+        <text fg={hasCtx() ? ctxColor(row()) : theme.text.faint}>{ctxLine()}</text>
+        <text fg={theme.text.faint}>{questionLine()}</text>
+      </box>
+    )
   }
 
-  const headerWidths = () => {
-    const right = Math.min(30, Math.max(12, Math.floor(layout().total * 0.35)))
-    return { right, left: Math.max(10, layout().total - right - 1) }
-  }
+  const emptyText = () =>
+    filteredCount() === 0 && totalCount() > 0 ? "没有符合筛选条件的会话 · a 清除筛选" : "最近 3 天没有活跃会话 · r 刷新"
 
   return (
     <box
@@ -935,12 +1167,16 @@ function ProcessPanel(props: { readonly panel: PanelInput }) {
       paddingRight={1}
       width="100%"
       height="100%"
+      onSizeChange={function () {
+        const height = (this as { height?: number } | undefined)?.height
+        if (typeof height === "number" && height > 0 && height !== rootHeight()) setRootHeight(height)
+      }}
       onMouseScroll={(event) => {
         const scroll = event.scroll
         if (!scroll) return
         const steps = Math.max(1, Math.abs(scroll.delta))
-        if (scroll.direction === "up") move(-steps)
-        else if (scroll.direction === "down") move(steps)
+        if (scroll.direction === "up") move(-layout().cols * steps)
+        else if (scroll.direction === "down") move(layout().cols * steps)
         else return
         event.stopPropagation()
       }}
@@ -961,7 +1197,10 @@ function ProcessPanel(props: { readonly panel: PanelInput }) {
             textColor={theme.text.base}
             focusedBackgroundColor={theme.background.base}
             focusedTextColor={theme.text.base}
-            onInput={(value) => setQuery(value)}
+            onInput={(value) => {
+              setQuery(value)
+              setScrollRow(0)
+            }}
             onSubmit={() => finishSearch()}
             ref={(renderable) => {
               setTimeout(() => {
@@ -972,95 +1211,104 @@ function ProcessPanel(props: { readonly panel: PanelInput }) {
         </box>
       </Show>
 
-      <box flexDirection="row" width={layout().total}>
-        <text fg={theme.text.faint}>{padEndWidth("", 4)}</text>
-        <text fg={theme.text.faint}>{padEndWidth("会话", layout().titleW)}</text>
-        <Show when={layout().showDir}>
-          <text fg={theme.text.faint}>{padEndWidth("目录", layout().dirW + 1)}</text>
-        </Show>
-        <text fg={theme.text.faint}>{padStartWidth("轮次", 4)} </text>
-        <text fg={theme.text.faint}>
-          {padEndWidth(layout().barW > 0 ? "上下文" : "ctx", layout().ctxW)}
-        </text>
-        <text fg={theme.text.faint}>{padStartWidth("更新", 5)} </text>
-        <Show when={layout().showFlags}>
-          <text fg={theme.text.faint}>{padEndWidth("★▣", layout().flagsW)}</text>
-        </Show>
-      </box>
-
-      <box flexDirection="column" width="100%" height={listHeight()} flexGrow={1}>
-        <Show
-          when={viewItems().length > 0}
-          fallback={
-            <text fg={theme.text.muted}>
-              {filteredCount() === 0 && totalCount() > 0
-                ? "没有符合筛选条件的会话 · a 清除筛选"
-                : "最近 3 天没有活跃会话 · r 刷新"}
+      <Show
+        when={layout().split}
+        fallback={
+          <box flexDirection="column" width="100%" flexGrow={1} minHeight={0}>
+            <Show when={visibleRows().length > 0} fallback={<text fg={theme.text.muted}>{emptyText()}</text>}>
+              <box flexDirection="row" flexWrap="wrap" gap={CARD_GAP} width="100%">
+                <Index each={visibleRows()}>{(row) => sessionCard(row)}</Index>
+              </box>
+            </Show>
+          </box>
+        }
+      >
+        <box flexDirection="row" width={layout().total} height={layout().gridH}>
+          {/* 左侧目录栏：全部 / 本目录 / 其他目录 */}
+          <box
+            flexDirection="column"
+            width={layout().sideW}
+            height="100%"
+            onMouseScroll={(event) => {
+              const scroll = event.scroll
+              if (!scroll) return
+              const steps = Math.max(1, Math.abs(scroll.delta))
+              if (scroll.direction === "up") moveDir(-steps)
+              else if (scroll.direction === "down") moveDir(steps)
+              else return
+              focusPane("dirs")
+              event.stopPropagation()
+            }}
+          >
+            <text fg={pane() === "dirs" ? theme.text.base : theme.text.faint}>
+              {truncateWidth(`目录 · ${Math.max(0, dirEntries().length - 1)}`, layout().sideW)}
             </text>
-          }
-        >
-          <Index each={viewItems()}>
-            {(entry) => {
-              const row = () => (entry() as Extract<ViewItem, { kind: "row" }>).row
-              const selected = () => entry().kind === "row" && row().session.id === selectedId()
-              const hovered = () => entry().kind === "row" && hoverId() === row().session.id
-              return (
-                <Show
-                  when={entry().kind === "row"}
-                  fallback={
-                    <text fg={theme.text.muted}>{groupText(entry() as GroupItem)}</text>
-                  }
-                >
+            <Index each={visibleDirs()}>
+              {(entry) => {
+                const selected = () => dirKey() === entry().key
+                const active = () => selected() && pane() === "dirs"
+                const hovered = () => hoverDir() === entry().key
+                return (
                   <box
                     flexDirection="row"
-                    width={layout().total}
+                    width={layout().sideW}
                     height={1}
-                    backgroundColor={selected() ? theme.background.raised.high : theme.background.base}
+                    backgroundColor={active() ? theme.background.raised.high : theme.background.base}
                     onMouseDown={() => {
-                      if (entry().kind !== "row") return
-                      if (selected()) jump(row())
-                      else {
-                        setSelectedId(row().session.id)
-                        setConfirming(undefined)
-                      }
+                      if (!selected()) setDirKey(entry().key)
+                      focusPane("dirs")
                     }}
-                    onMouseOver={() => {
-                      if (entry().kind !== "row") return
-                      setHoverId(row().session.id)
-                    }}
-                    onMouseOut={() => {
-                      if (entry().kind !== "row") return
-                      setHoverId((value) => (value === row().session.id ? undefined : value))
-                    }}
+                    onMouseOver={() => setHoverDir(entry().key)}
+                    onMouseOut={() => setHoverDir((value) => (value === entry().key ? undefined : value))}
                   >
-                    <text fg={selected() ? SELECTED : theme.text.faint}>
-                      {`${selected() ? "▸" : hovered() ? "›" : " "} `}
+                    <text fg={active() ? SELECTED : selected() ? theme.text.muted : theme.text.faint}>
+                      {`${active() ? "▸" : selected() ? "·" : hovered() ? "›" : " "} `}
                     </text>
-                    <text fg={rowColor(row())}>{"●"}</text>
-                    <text> </text>
-                    <text fg={theme.text.base}>
-                      {padEndWidth(truncateWidth(row().title, Math.max(4, layout().titleW - 1)), layout().titleW)}
+                    <text fg={active() ? SELECTED : theme.text.base}>
+                      {padEndWidth(truncateWidth(entry().label, sidebarLabelW()), sidebarLabelW())}
                     </text>
-                    <Show when={layout().showDir}>
-                      <text fg={theme.text.faint}>
-                        {padEndWidth(truncateWidth(row().dir, Math.max(4, layout().dirW - 1)), layout().dirW) + " "}
-                      </text>
-                    </Show>
-                    <text fg={theme.text.muted}>{padStartWidth(String(row().turns), 4)} </text>
-                    <text fg={ctxColor(row())}>{ctxCell(row())}</text>
-                    <text fg={theme.text.faint}>{padStartWidth(row().age, 5)} </text>
-                    <Show when={layout().showFlags}>
-                      <text fg={theme.text.base}>
-                        {padEndWidth(`${row().current ? "★" : " "}${row().openTab ? "▣" : " "}`, layout().flagsW)}
-                      </text>
-                    </Show>
+                    <text fg={entry().running > 0 ? BUSY_ON : theme.text.muted}>
+                      {padStartWidth(String(entry().count), 4)}
+                    </text>
                   </box>
-                </Show>
-              )
+                )
+              }}
+            </Index>
+          </box>
+
+          {/* 分隔线 */}
+          <box flexDirection="column" width={1} height="100%">
+            <Index each={dividerLines()}>{() => <text fg={theme.text.faint}>│</text>}</Index>
+          </box>
+
+          {/* 右侧宫格 */}
+          <box
+            flexDirection="column"
+            width={layout().mainW + 1}
+            height="100%"
+            paddingLeft={1}
+            onMouseScroll={(event) => {
+              const scroll = event.scroll
+              if (!scroll) return
+              const steps = Math.max(1, Math.abs(scroll.delta))
+              if (scroll.direction === "up") move(-layout().cols * steps)
+              else if (scroll.direction === "down") move(layout().cols * steps)
+              else return
+              focusPane("sessions")
+              event.stopPropagation()
             }}
-          </Index>
-        </Show>
-      </box>
+          >
+            <Show
+              when={visibleRows().length > 0}
+              fallback={<text fg={theme.text.muted}>{truncateWidth(emptyText(), layout().mainW)}</text>}
+            >
+              <box flexDirection="row" flexWrap="wrap" gap={CARD_GAP} width={layout().mainW}>
+                <Index each={visibleRows()}>{(row) => sessionCard(row)}</Index>
+              </box>
+            </Show>
+          </box>
+        </box>
+      </Show>
 
       <Show when={showDetails()}>
         <text fg={theme.text.muted}>{truncateWidth(detailMeta(), layout().total)}</text>
@@ -1116,7 +1364,7 @@ export default Plugin.define({
         {
           id: "oc-processes.open",
           title: "OpenCode: 会话进程面板",
-          description: "单行列表展示所有活跃会话：状态、轮次、上下文占用、最近提问",
+          description: "左侧目录栏 + 宫格展示所有活跃会话：状态、轮次、上下文占用、最近提问",
           group: "OpenCode",
           palette: true,
           slash: { name: "procs", aliases: ["ps"] },
